@@ -1,0 +1,89 @@
+{
+  "name": "skewl",
+  "private": true,
+  "version": "1.2.0",
+  "description": "Skewl — Multi-course interactive desktop study studio featuring ELG 2138 Circuit Theory I",
+  "author": "Skewl",
+  "type": "module",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "desktop": "npm run build && node electron/launch.cjs",
+    "desktop:dev": "node electron/dev.cjs",
+    "desktop:pack": "npm run build && electron-builder --win --dir",
+    "desktop:build": "npm run build && electron-builder --win",
+    "android:sync": "npm run build && npx cap sync android",
+    "android:build": "npm run build && node scripts/build-android-apk.cjs",
+    "tablet": "npm run build && node scripts/tablet-server.cjs"
+  },
+  "build": {
+    "appId": "app.skewl.desktop",
+    "productName": "Skewl",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "scripts/tablet-server.cjs",
+      "build/icon.ico",
+      "build/icon.png",
+      "package.json"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": false,
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "Skewl-${version}-Setup.exe"
+    },
+    "portable": {
+      "artifactName": "Skewl-${version}-Portable.exe"
+    }
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.6.2",
+    "@capacitor/core": "^8.6.2",
+    "katex": "^0.16.21",
+    "lucide-react": "^0.475.0",
+    "mathjs": "^14.2.1",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.6.2",
+    "@tailwindcss/vite": "^4.0.9",
+    "@types/katex": "^0.16.7",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^10.0.7",
+    "electron": "^45.4.1",
+    "electron-builder": "^26.18.0",
+    "tailwindcss": "^4.0.9",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.7",
+    "wait-on": "^9.5.1"
+  }
+}

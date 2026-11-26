@@ -1,0 +1,14 @@
+{
+  "appId": "app.skewl.desktop",
+  "appName": "Skewl",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "android": {
+    "backgroundColor": "#231D18"
+  },
+  "plugins": {
+    "SystemBars": {
+      "insetsHandling": "native"
+    }
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "name": "Skewl · Interactive Course Studio",
+  "short_name": "Skewl",
+  "description": "Offline-first interactive course studio featuring ELG 2138 Circuit Theory I with live MNA solver, circuit schematics, and streak progression.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#231D18",
+  "theme_color": "#231D18",
+  "icons": [
+    {
+      "src": "./skewl-icon.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./skewl-icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

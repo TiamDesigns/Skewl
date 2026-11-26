@@ -1,0 +1,500 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    --font-display: 'Georgia', 'Cambria', 'Palatino Linotype', ui-serif, serif;
+    --font-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+    /* Default (Solar Studio Light) */
+    --bg-app: #f8fafc;
+    --bg-surface: #ffffff;
+    --bg-surface-soft: #f1f5f9;
+    --bg-parchment: #f8fafc;
+    --text-parchment: #0f172a;
+    --border-color: #cbd5e1;
+    --border-subtle: #e2e8f0;
+    --text-main: #0f172a;
+    --text-muted: #64748b;
+    --accent: #0284c7;
+    --accent-hover: #0369a1;
+    --accent-soft: #e6f2f9;
+    --accent-terracotta: #c85a48;
+    --accent-gold: #c9923b;
+    --tactile-shadow: #cbd5e1;
+    --schematic-bg: #ffffff;
+    --schematic-dot: #cbd5e1;
+    --wire-stroke: #1e293b;
+  }
+
+  /* 1. Bathhouse Ducks (Cozy Timber Workshop: Roasted Walnut, Sage Moss, Terracotta & Antique Brass) */
+  html[data-theme="bathhouse-ducks"] {
+    --bg-app: #231D18;
+    --bg-surface: #2B231D;
+    --bg-surface-soft: #332A22;
+    --bg-parchment: #F4EFE2;
+    --text-parchment: #2B231D;
+    --border-color: #4A3D31;
+    --border-subtle: #42362C;
+    --text-main: #E6DEC8;
+    --text-muted: #B5AA92;
+    --accent: #5C8D62;
+    --accent-hover: #6A9E70;
+    --accent-soft: #2D382B;
+    --accent-terracotta: #C85A48;
+    --accent-gold: #D4A359;
+    --tactile-shadow: #1A1511;
+    --schematic-bg: #18130F;
+    --schematic-dot: #42362C;
+    --wire-stroke: #E6DEC8;
+
+    --color-slate-950: #1A1511;
+    --color-slate-900: #2B231D;
+    --color-slate-800: #332A22;
+    --color-slate-700: #4A3D31;
+    --color-slate-400: #B5AA92;
+    --color-slate-300: #D4CBB5;
+    --color-slate-200: #E6DEC8;
+    --color-slate-100: #F4EFE2;
+    --color-emerald-600: #5C8D62;
+    --color-emerald-500: #6A9E70;
+    --color-emerald-400: #88B88E;
+    --color-sky-600: #4E7B54;
+    --color-sky-500: #5C8D62;
+    --color-sky-400: #88B88E;
+    --color-amber-600: #B8863B;
+    --color-amber-500: #D4A359;
+    --color-amber-400: #E2B86B;
+    --color-rose-600: #A94838;
+    --color-rose-500: #C85A48;
+    --color-rose-400: #D97261;
+  }
+
+  /* 2. Bathhouse Dusk (Warm Cedar Workshop Dark) */
+  html[data-theme="bathhouse-dusk"] {
+    --bg-app: #191315;
+    --bg-surface: #221A1D;
+    --bg-surface-soft: #2B2125;
+    --bg-parchment: #F4EFE2;
+    --text-parchment: #2B231D;
+    --border-color: #46373D;
+    --border-subtle: #3D3035;
+    --text-main: #EFE6DB;
+    --text-muted: #B8A59E;
+    --accent: #C85A48;
+    --accent-hover: #D66957;
+    --accent-soft: #332123;
+    --accent-terracotta: #C85A48;
+    --accent-gold: #D4A359;
+    --tactile-shadow: #110C0E;
+    --schematic-bg: #110D10;
+    --schematic-dot: #3D2F37;
+    --wire-stroke: #F3E8DF;
+
+    --color-slate-950: #110C0E;
+    --color-slate-900: #221A1D;
+    --color-slate-800: #2B2125;
+    --color-slate-700: #46373D;
+    --color-slate-400: #B8A59E;
+    --color-slate-300: #D9CBC4;
+    --color-slate-200: #EDE2DC;
+    --color-slate-100: #F7EFE8;
+    --color-sky-600: #B84C3B;
+    --color-sky-500: #C85A48;
+    --color-sky-400: #D4A359;
+  }
+
+  /* 3. Midnight Blueprint (Engineering Dark) */
+  html[data-theme="midnight-blueprint"] {
+    --bg-app: #0c111d;
+    --bg-surface: #12192b;
+    --bg-surface-soft: #182238;
+    --bg-parchment: #151E32;
+    --text-parchment: #E2E8F0;
+    --border-color: #2A3856;
+    --border-subtle: #1E293B;
+    --text-main: #e2e8f0;
+    --text-muted: #94a3b8;
+    --accent: #3882b8;
+    --accent-hover: #4994cb;
+    --accent-soft: #172740;
+    --accent-terracotta: #C85A48;
+    --accent-gold: #D4A359;
+    --tactile-shadow: #070A12;
+    --schematic-bg: #070b14;
+    --schematic-dot: #1e293b;
+    --wire-stroke: #e2e8f0;
+  }
+
+  /* 4. Oscilloscope Lab (CRT Dark) */
+  html[data-theme="oscilloscope"] {
+    --bg-app: #09100c;
+    --bg-surface: #101a14;
+    --bg-surface-soft: #16241c;
+    --bg-parchment: #132018;
+    --text-parchment: #DCFCE7;
+    --border-color: #254030;
+    --border-subtle: #1F3B2B;
+    --text-main: #dcfce7;
+    --text-muted: #86b898;
+    --accent: #4c9a68;
+    --accent-hover: #5ab079;
+    --accent-soft: #152b1e;
+    --accent-terracotta: #C85A48;
+    --accent-gold: #D4A359;
+    --tactile-shadow: #040805;
+    --schematic-bg: #050a07;
+    --schematic-dot: #1b3826;
+    --wire-stroke: #bbf7d0;
+
+    --color-slate-950: #040805;
+    --color-slate-900: #101a14;
+    --color-slate-800: #16241c;
+    --color-slate-700: #254030;
+    --color-slate-400: #86b898;
+    --color-slate-300: #b2dfc2;
+    --color-slate-200: #d1f4dd;
+    --color-slate-100: #e8fced;
+    --color-sky-600: #3d8356;
+    --color-sky-500: #4c9a68;
+    --color-sky-400: #75c28e;
+  }
+
+  /* 5. Matcha Onsen (Warm Parchment Light) */
+  html[data-theme="matcha-onsen"] {
+    --bg-app: #efe9da;
+    --bg-surface: #faf6eb;
+    --bg-surface-soft: #eae2cf;
+    --bg-parchment: #F4EFE2;
+    --text-parchment: #2B231D;
+    --border-color: #bcae92;
+    --border-subtle: #d5c9af;
+    --text-main: #2B231D;
+    --text-muted: #695E4F;
+    --accent: #5C8D62;
+    --accent-hover: #4C7851;
+    --accent-soft: #e0e8da;
+    --accent-terracotta: #C85A48;
+    --accent-gold: #B88538;
+    --tactile-shadow: #c2b498;
+    --schematic-bg: #fffdf8;
+    --schematic-dot: #d6cdb6;
+    --wire-stroke: #263024;
+
+    --color-white: #faf6eb;
+    --color-slate-50: #f3ede0;
+    --color-slate-100: #ebe4d3;
+    --color-slate-200: #dad0ba;
+    --color-slate-300: #c8bc9f;
+    --color-slate-500: #695E4F;
+    --color-slate-600: #4F4438;
+    --color-slate-700: #382F26;
+    --color-slate-800: #2B231D;
+    --color-slate-900: #231D18;
+    --color-sky-600: #4C7851;
+    --color-sky-500: #5C8D62;
+  }
+
+  /* 6. Solar Studio (Clean Light) */
+  html[data-theme="solar-studio"] {
+    --bg-app: #f4f6f8;
+    --bg-surface: #ffffff;
+    --bg-surface-soft: #eef2f6;
+    --bg-parchment: #F4EFE2;
+    --text-parchment: #2B231D;
+    --border-color: #cbd5e1;
+    --border-subtle: #e2e8f0;
+    --text-main: #0f172a;
+    --text-muted: #64748b;
+    --accent: #0284c7;
+    --accent-hover: #0369a1;
+    --accent-soft: #e6f2f9;
+    --accent-terracotta: #C85A48;
+    --accent-gold: #C48E38;
+    --tactile-shadow: #cbd5e1;
+    --schematic-bg: #ffffff;
+    --schematic-dot: #cbd5e1;
+    --wire-stroke: #1e293b;
+  }
+
+  /* 7. Sakura Paper (Warm Rose Light) */
+  html[data-theme="sakura-paper"] {
+    --bg-app: #faf1f4;
+    --bg-surface: #fffdfd;
+    --bg-surface-soft: #f5e5eb;
+    --bg-parchment: #F9F0EA;
+    --text-parchment: #2d1822;
+    --border-color: #d8b5c3;
+    --border-subtle: #edd0db;
+    --text-main: #2d1822;
+    --text-muted: #7a5565;
+    --accent: #a63d64;
+    --accent-hover: #8f3054;
+    --accent-soft: #f2dce4;
+    --accent-terracotta: #C85A48;
+    --accent-gold: #B9863B;
+    --tactile-shadow: #d8b5c3;
+    --schematic-bg: #fffcfd;
+    --schematic-dot: #ebd0da;
+    --wire-stroke: #3b1d2b;
+
+    --color-slate-50: #fbf0f4;
+    --color-slate-100: #f7e4eb;
+    --color-slate-200: #edd0db;
+    --color-slate-300: #dfb7c7;
+    --color-slate-500: #7a5565;
+    --color-slate-600: #5c3a49;
+    --color-slate-700: #422633;
+    --color-slate-800: #331b26;
+    --color-slate-900: #26121b;
+    --color-sky-600: #8f3054;
+    --color-sky-500: #a63d64;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    max-width: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--bg-app);
+    color: var(--text-main);
+    transition: background-color 150ms ease, color 150ms ease;
+  }
+}
+
+/* Cotton-rag / paper-grain studio canvas */
+.skewl-app {
+  background-color: var(--bg-app);
+  background-image:
+    radial-gradient(circle at 18% 12%, rgba(212, 163, 89, 0.05), transparent 46%),
+    radial-gradient(circle at 84% 84%, rgba(92, 141, 98, 0.045), transparent 50%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.78' numOctaves='4' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23g)' opacity='0.065'/%3E%3C/svg%3E");
+  color: var(--text-main);
+}
+
+/* Chrome surface with subtle surface grain */
+.skewl-surface {
+  background-color: var(--bg-surface);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='s'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.72' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23s)' opacity='0.045'/%3E%3C/svg%3E");
+  border-color: var(--border-color);
+}
+
+/* Tactile cotton-rag paper texture for the left navigation quest rail */
+.skewl-wood-sidebar {
+  background-color: var(--bg-surface);
+  background-image:
+    radial-gradient(ellipse at 50% 18%, rgba(255, 240, 212, 0.025) 0%, transparent 68%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='sp'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.72' numOctaves='4' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0 0 0 0 0.86  0 0 0 0 0.78  0 0 0 0 0.64  0 0 0 0.075 0'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23sp)'/%3E%3C/svg%3E");
+  border-color: var(--border-color);
+  box-shadow: inset 0 0 22px rgba(0, 0, 0, 0.14), inset -1px 0 0 rgba(255, 225, 175, 0.06);
+}
+
+/* Warm textured panels & MMO frames */
+.skewl-card {
+  background-color: var(--bg-surface);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='c'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.7' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='200' height='200' filter='url(%23c)' opacity='0.045'/%3E%3C/svg%3E");
+  border: 1.5px solid var(--border-color);
+  border-radius: 10px;
+  box-shadow: inset 0 1px 0 rgba(255, 240, 210, 0.08), 0 2px 0 var(--tactile-shadow);
+}
+
+.skewl-surface-soft {
+  background-color: var(--bg-surface-soft);
+  border-color: var(--border-color);
+}
+
+.skewl-plaque {
+  background-color: var(--bg-surface-soft);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='q'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.75' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23q)' opacity='0.04'/%3E%3C/svg%3E");
+  border: 1.5px solid var(--border-color);
+  border-radius: 8px;
+  box-shadow: inset 0 1px 0 rgba(255, 240, 210, 0.06);
+}
+
+/* Hand-bound aged paper field notebook hints with grain and ruling lines */
+.skewl-parchment {
+  background-color: var(--bg-parchment);
+  background-image:
+    repeating-linear-gradient(
+      180deg,
+      transparent 0px,
+      transparent 23px,
+      rgba(74, 61, 49, 0.075) 23px,
+      rgba(74, 61, 49, 0.075) 24px
+    ),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='p'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.68' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0 0 0 0 0.45  0 0 0 0 0.34  0 0 0 0 0.20  0 0 0 0.11 0'/%3E%3C/filter%3E%3Crect width='200' height='200' filter='url(%23p)'/%3E%3C/svg%3E");
+  color: var(--text-parchment);
+  border: 1.5px solid var(--border-color);
+  border-radius: 10px;
+  box-shadow: inset 0 0 18px rgba(139, 98, 56, 0.16), 0 2px 0 var(--tactile-shadow);
+}
+
+/* Tactile MMO / brass-and-timber keycap button */
+.skewl-tactile-btn {
+  border-radius: 8px;
+  border: 1.5px solid var(--border-color);
+  box-shadow: inset 0 1px 0 rgba(255, 240, 210, 0.09), 0 3px 0 var(--tactile-shadow);
+  transition: transform 80ms ease, box-shadow 80ms ease, background-color 120ms ease, border-color 120ms ease;
+}
+
+.skewl-tactile-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--tactile-shadow);
+}
+
+.skewl-tactile-btn:disabled {
+  box-shadow: 0 1px 0 var(--tactile-shadow);
+}
+
+.skewl-gold-pill {
+  background-color: var(--bg-surface-soft);
+  border: 1.5px solid var(--accent-gold);
+  color: var(--accent-gold);
+  border-radius: 8px;
+  box-shadow: 0 2px 0 var(--tactile-shadow);
+}
+
+.skewl-stamp-seal {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1.5px solid var(--accent-gold);
+  background-color: var(--bg-surface-soft);
+  color: var(--accent-gold);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.skewl-accent-bg {
+  background-color: var(--accent);
+}
+
+.skewl-accent-bg:hover:not(:disabled) {
+  background-color: var(--accent-hover);
+}
+
+.skewl-accent-soft {
+  background-color: var(--accent-soft);
+  color: var(--accent);
+}
+
+.skewl-accent-text {
+  color: var(--accent);
+}
+
+.skewl-accent-border {
+  border-color: var(--accent);
+}
+
+.skewl-gold-text {
+  color: var(--accent-gold);
+}
+
+.skewl-terracotta-text {
+  color: var(--accent-terracotta);
+}
+
+.font-display-ghibli {
+  font-family: var(--font-display);
+  letter-spacing: -0.01em;
+}
+
+.font-mono-eng,
+.tabular-nums {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-color);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
+
+@keyframes skewlFlipNextH {
+  0% {
+    opacity: 0.45;
+    transform: perspective(1100px) rotateY(-14deg) translateX(18px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(1100px) rotateY(0deg) translateX(0) scale(1);
+  }
+}
+
+@keyframes skewlFlipPrevH {
+  0% {
+    opacity: 0.45;
+    transform: perspective(1100px) rotateY(14deg) translateX(-18px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(1100px) rotateY(0deg) translateX(0) scale(1);
+  }
+}
+
+@keyframes skewlFlipNextV {
+  0% {
+    opacity: 0.45;
+    transform: perspective(1100px) rotateX(14deg) translateY(18px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(1100px) rotateX(0deg) translateY(0) scale(1);
+  }
+}
+
+@keyframes skewlFlipPrevV {
+  0% {
+    opacity: 0.45;
+    transform: perspective(1100px) rotateX(-14deg) translateY(-18px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(1100px) rotateX(0deg) translateY(0) scale(1);
+  }
+}
+
+.skewl-page-flip-next-h {
+  animation: skewlFlipNextH 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: left center;
+}
+
+.skewl-page-flip-prev-h {
+  animation: skewlFlipPrevH 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: right center;
+}
+
+.skewl-page-flip-next-v {
+  animation: skewlFlipNextV 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: center top;
+}
+
+.skewl-page-flip-prev-v {
+  animation: skewlFlipPrevV 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: center bottom;
+}
