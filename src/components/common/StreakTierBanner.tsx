@@ -14,7 +14,7 @@ import {
   getSubjectStreak,
   TIER_INFO,
   TIER_RARITY_COLORS,
-} from '../../engine/curriculum';
+} from '../../engine/progression';
 import type { ModuleProgress } from '../../engine/types';
 import { EngText } from './EngText';
 

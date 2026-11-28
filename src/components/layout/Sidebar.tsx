@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Compass,
-  Cpu,
   Flame,
   Home,
   PanelLeftClose,
@@ -14,31 +13,24 @@ import {
   Stamp,
   X,
 } from 'lucide-react';
+import type { CourseModuleMeta, CoursePackPlugin } from '../../courses/coursePackTypes';
 import type { CourseDefinition } from '../../courses/registry';
 import {
-  CURRICULUM_MODULES,
   getDifficultyTier,
   getModuleSubjectCompletion,
   TIER_RARITY_COLORS,
-} from '../../engine/curriculum';
-import {
-  CEG_CURRICULUM_MODULES,
-  getCegModuleSubjectCompletion,
-} from '../../engine/ceg3136/curriculum';
-import type { CegModuleId, CegModuleMeta, CegProgress } from '../../engine/ceg3136/types';
-import type { AppProgress, ModuleId, ModuleMeta, ModuleProgress } from '../../engine/types';
+} from '../../engine/progression';
+import type { ModuleProgress } from '../../engine/types';
 import { SkewlLogo } from '../common/SkewlLogo';
 
 interface SidebarProps {
   courses: CourseDefinition[];
+  installedPacks: Record<string, CoursePackPlugin>;
   activeCourseId: string | 'hub';
   onSelectCourse: (courseId: string | 'hub') => void;
-  activeModule: ModuleId;
-  onSelectModule: (id: ModuleId) => void;
-  progress: AppProgress;
-  activeCegModule?: CegModuleId;
-  onSelectCegModule?: (id: CegModuleId) => void;
-  cegProgress?: CegProgress;
+  activeModuleId: string;
+  onSelectModule: (courseId: string, moduleId: string) => void;
+  courseProgressMap: Record<string, Record<string, ModuleProgress>>;
   desktopOpen: boolean;
   onToggleDesktop: () => void;
   mobileOpen: boolean;
@@ -52,14 +44,12 @@ interface SidebarProps {
 
 export const Sidebar: React.FC<SidebarProps> = ({
   courses,
+  installedPacks,
   activeCourseId,
   onSelectCourse,
-  activeModule,
+  activeModuleId,
   onSelectModule,
-  progress,
-  activeCegModule,
-  onSelectCegModule,
-  cegProgress,
+  courseProgressMap,
   desktopOpen,
   onToggleDesktop,
   mobileOpen,
@@ -70,29 +60,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenExamZone,
   onOpenSettings,
 }) => {
-  const completedModules = CURRICULUM_MODULES.filter((m) =>
-    getModuleSubjectCompletion(m, progress[m.id]).allCompleted,
+  const activeCourse = courses.find((c) => c.id === activeCourseId) ?? null;
+  const activePack = activeCourseId !== 'hub' ? installedPacks[activeCourseId] ?? null : null;
+  const activeProgress = activePack ? courseProgressMap[activePack.id] ?? {} : {};
+
+  const packModules = activePack?.modules ?? [];
+  const completedModules = packModules.filter((m) =>
+    getModuleSubjectCompletion(m, activeProgress[m.id]).allCompleted,
   ).length;
-  const totalBadges = CURRICULUM_MODULES.filter((m) => progress[m.id]?.badgeEarned).length;
-  const overallPct = Math.round((completedModules / CURRICULUM_MODULES.length) * 100);
-
-  const phase1 = CURRICULUM_MODULES.filter((m) => m.phase === 1);
-  const phase2 = CURRICULUM_MODULES.filter((m) => m.phase === 2);
-
-  const activeCourse = courses.find((c) => c.id === activeCourseId);
-  const isCircuitCourse = activeCourse?.engine === 'circuit-theory-1';
-  const isCegCourse = activeCourse?.engine === 'comp-arch-2';
-
-  const cegCompletedModules = CEG_CURRICULUM_MODULES.filter((m) =>
-    getCegModuleSubjectCompletion(m, cegProgress?.[m.id]).allCompleted,
-  ).length;
-  const cegTotalBadges = CEG_CURRICULUM_MODULES.filter((m) => cegProgress?.[m.id]?.badgeEarned).length;
-  const cegOverallPct = Math.round((cegCompletedModules / CEG_CURRICULUM_MODULES.length) * 100);
-  const cegPhase1 = CEG_CURRICULUM_MODULES.filter((m) => m.phase === 1);
-  const cegPhase2 = CEG_CURRICULUM_MODULES.filter((m) => m.phase === 2);
+  const totalBadges = packModules.filter((m) => activeProgress[m.id]?.badgeEarned).length;
+  const overallPct =
+    packModules.length > 0 ? Math.round((completedModules / packModules.length) * 100) : 0;
 
   const renderQuestButton = (
-    m: ModuleMeta | CegModuleMeta,
+    m: CourseModuleMeta,
     p: ModuleProgress | undefined,
     isActive: boolean,
     comp: { allCompleted: boolean; completedSubjects: number; totalSubjects: number },
@@ -147,9 +128,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </span>
             <div className="min-w-0">
               <div className="text-xs font-bold truncate">{m.shortTitle}</div>
-              <div className="text-[10px] opacity-65 truncate font-mono-eng">
-                {'weekRef' in m ? m.weekRef : m.lectureRef}
-              </div>
+              <div className="text-[10px] opacity-65 truncate font-mono-eng">{m.subtitleRef}</div>
             </div>
           </div>
 
@@ -218,24 +197,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </button>
     );
   };
-
-  const renderModuleButton = (m: (typeof CURRICULUM_MODULES)[number]) =>
-    renderQuestButton(
-      m,
-      progress[m.id],
-      isCircuitCourse && activeModule === m.id,
-      getModuleSubjectCompletion(m, progress[m.id]),
-      () => onSelectModule(m.id),
-    );
-
-  const renderCegModuleButton = (m: (typeof CEG_CURRICULUM_MODULES)[number]) =>
-    renderQuestButton(
-      m,
-      cegProgress?.[m.id],
-      isCegCourse && activeCegModule === m.id,
-      getCegModuleSubjectCompletion(m, cegProgress?.[m.id]),
-      () => onSelectCegModule?.(m.id),
-    );
 
   return (
     <>
@@ -315,39 +276,41 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </span>
           </button>
 
-          <div className="space-y-1 max-h-24 overflow-y-auto">
-            {courses.map((c) => {
-              const selected = activeCourseId === c.id;
-              return (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => {
-                    onSelectCourse(c.id);
-                    onCloseMobile();
-                  }}
-                  style={
-                    selected
-                      ? { backgroundColor: 'var(--bg-surface-soft)', borderColor: 'var(--border-color)' }
-                      : { borderColor: 'transparent' }
-                  }
-                  className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
-                    selected ? 'opacity-100' : 'opacity-70 hover:opacity-100 hover:bg-black/15'
-                  }`}
-                >
-                  <span
-                    className="w-2.5 h-2.5 rounded-[3px] border shrink-0"
-                    style={{ backgroundColor: c.accentHex, borderColor: 'var(--border-color)' }}
-                  />
-                  <span className="font-mono-eng tabular-nums text-[11px] shrink-0">{c.code}</span>
-                  <span className="truncate opacity-85">{c.title}</span>
-                </button>
-              );
-            })}
-          </div>
+          {courses.length > 0 && (
+            <div className="space-y-1 max-h-28 overflow-y-auto">
+              {courses.map((c) => {
+                const selected = activeCourseId === c.id;
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectCourse(c.id);
+                      onCloseMobile();
+                    }}
+                    style={
+                      selected
+                        ? { backgroundColor: 'var(--bg-surface-soft)', borderColor: 'var(--border-color)' }
+                        : { borderColor: 'transparent' }
+                    }
+                    className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
+                      selected ? 'opacity-100' : 'opacity-70 hover:opacity-100 hover:bg-black/15'
+                    }`}
+                  >
+                    <span
+                      className="w-2.5 h-2.5 rounded-[3px] border shrink-0"
+                      style={{ backgroundColor: c.accentHex, borderColor: 'var(--border-color)' }}
+                    />
+                    <span className="font-mono-eng tabular-nums text-[11px] shrink-0">{c.code}</span>
+                    <span className="truncate opacity-85">{c.title}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
-        {isCircuitCourse ? (
+        {activePack ? (
           <>
             {/* Campaign Ledger Mastery Box */}
             <div className="p-3 mx-3 mt-3 skewl-plaque space-y-2">
@@ -363,10 +326,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   {overallPct}%
                 </span>
               </div>
-              <div className="grid grid-cols-8 gap-1">
-                {CURRICULUM_MODULES.map((mod) => {
-                  const comp = getModuleSubjectCompletion(mod, progress[mod.id]);
-                  const sealed = Boolean(progress[mod.id]?.badgeEarned);
+              <div
+                className="grid gap-1"
+                style={{
+                  gridTemplateColumns: `repeat(${Math.max(1, Math.min(packModules.length, 8))}, minmax(0, 1fr))`,
+                }}
+              >
+                {packModules.map((mod) => {
+                  const comp = getModuleSubjectCompletion(mod, activeProgress[mod.id]);
+                  const sealed = Boolean(activeProgress[mod.id]?.badgeEarned);
                   return (
                     <div
                       key={mod.id}
@@ -387,33 +355,46 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 })}
               </div>
               <div className="text-[10px] opacity-85 flex justify-between font-mono-eng tabular-nums">
-                <span>{completedModules}/8 quests clear</span>
-                <span style={{ color: 'var(--accent-gold)' }}>{totalBadges}/8 seals</span>
+                <span>
+                  {completedModules}/{packModules.length} quests clear
+                </span>
+                <span style={{ color: 'var(--accent-gold)' }}>
+                  {totalBadges}/{packModules.length} seals
+                </span>
               </div>
             </div>
 
             <div className="flex-1 overflow-y-auto p-3 space-y-4">
-              <div>
-                <div
-                  className="px-2 mb-1.5 pb-1 border-b flex items-center gap-1.5 text-[10px] font-mono-eng font-bold uppercase tracking-wider"
-                  style={{ borderColor: 'var(--border-subtle)', color: 'var(--accent-gold)' }}
-                >
-                  <Compass className="w-3 h-3 shrink-0" />
-                  <span>Chapter I · DC &amp; Theorems (1–4)</span>
-                </div>
-                <div className="space-y-1">{phase1.map(renderModuleButton)}</div>
-              </div>
-
-              <div>
-                <div
-                  className="px-2 mb-1.5 pb-1 border-b flex items-center gap-1.5 text-[10px] font-mono-eng font-bold uppercase tracking-wider"
-                  style={{ borderColor: 'var(--border-subtle)', color: 'var(--accent-gold)' }}
-                >
-                  <ScrollText className="w-3 h-3 shrink-0" />
-                  <span>Chapter II · Storage &amp; AC (5–8)</span>
-                </div>
-                <div className="space-y-1">{phase2.map(renderModuleButton)}</div>
-              </div>
+              {activePack.phases.map((phase) => {
+                const phaseModules = packModules.filter((m) => m.phase === phase.phase);
+                if (phaseModules.length === 0) return null;
+                return (
+                  <div key={phase.phase}>
+                    <div
+                      className="px-2 mb-1.5 pb-1 border-b flex items-center gap-1.5 text-[10px] font-mono-eng font-bold uppercase tracking-wider"
+                      style={{ borderColor: 'var(--border-subtle)', color: 'var(--accent-gold)' }}
+                    >
+                      {phase.phase === 1 ? (
+                        <Compass className="w-3 h-3 shrink-0" />
+                      ) : (
+                        <ScrollText className="w-3 h-3 shrink-0" />
+                      )}
+                      <span>{phase.label}</span>
+                    </div>
+                    <div className="space-y-1">
+                      {phaseModules.map((m) =>
+                        renderQuestButton(
+                          m,
+                          activeProgress[m.id],
+                          activeModuleId === m.id,
+                          getModuleSubjectCompletion(m, activeProgress[m.id]),
+                          () => onSelectModule(activePack.id, m.id),
+                        ),
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
 
               <div>
                 <div
@@ -445,7 +426,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <div className="min-w-0 flex-1">
                     <div className="text-xs font-semibold truncate">Exam Zone Simulator</div>
                     <div className="text-[10px] opacity-65 truncate">
-                      Midterm · Final · Mini-Exams
+                      {activePack.manifest.examSubtitle}
                     </div>
                   </div>
                 </button>
@@ -457,7 +438,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   style={{ borderColor: 'var(--border-subtle)', color: 'var(--accent-gold)' }}
                 >
                   <BookOpen className="w-3 h-3 shrink-0" />
-                  <span>Reference · Formulas</span>
+                  <span>Reference · Compendium</span>
                 </div>
                 <button
                   type="button"
@@ -475,157 +456,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       : undefined
                   }
                   className="w-full flex items-center justify-between gap-2 px-3 py-2 skewl-tactile-btn skewl-surface-soft text-left"
-                  title="Open ELG 2138 Formula Compendium"
+                  title={`Open ${activePack.manifest.code} ${activePack.manifest.compendiumTitle}`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <BookOpen className="w-4 h-4 shrink-0" style={{ color: 'var(--accent-gold)' }} />
                     <div className="min-w-0">
-                      <div className="text-xs font-bold truncate">Formula Compendium</div>
-                      <div className="text-[10px] font-mono-eng opacity-70 truncate">
-                        Mod 1–8 equations &amp; laws
+                      <div className="text-xs font-bold truncate">
+                        {activePack.manifest.compendiumTitle}
                       </div>
-                    </div>
-                  </div>
-                </button>
-              </div>
-            </div>
-          </>
-        ) : isCegCourse ? (
-          <>
-            {/* Campaign Ledger Mastery Box (CEG 3136) */}
-            <div className="p-3 mx-3 mt-3 skewl-plaque space-y-2">
-              <div className="flex items-center justify-between text-xs font-bold">
-                <span className="inline-flex items-center gap-1.5">
-                  <Award className="w-3.5 h-3.5" style={{ color: 'var(--accent-gold)' }} />
-                  <span className="font-display-ghibli">Campaign Ledger</span>
-                </span>
-                <span
-                  className="font-mono-eng tabular-nums font-bold"
-                  style={{ color: 'var(--accent-gold)' }}
-                >
-                  {cegOverallPct}%
-                </span>
-              </div>
-              <div className="grid grid-cols-8 gap-1">
-                {CEG_CURRICULUM_MODULES.map((mod) => {
-                  const comp = getCegModuleSubjectCompletion(mod, cegProgress?.[mod.id]);
-                  const sealed = Boolean(cegProgress?.[mod.id]?.badgeEarned);
-                  return (
-                    <div
-                      key={mod.id}
-                      style={{
-                        backgroundColor: sealed
-                          ? TIER_RARITY_COLORS[6].color
-                          : comp.allCompleted
-                            ? TIER_RARITY_COLORS[5].color
-                            : comp.completedSubjects > 0
-                              ? TIER_RARITY_COLORS[3].color
-                              : 'var(--bg-app)',
-                        borderColor: 'var(--border-color)',
-                      }}
-                      className="h-2 rounded-[2px] border"
-                      title={`Quest ${mod.number}: ${comp.completedSubjects}/${comp.totalSubjects} subjects mastered`}
-                    />
-                  );
-                })}
-              </div>
-              <div className="text-[10px] opacity-85 flex justify-between font-mono-eng tabular-nums">
-                <span>{cegCompletedModules}/8 quests clear</span>
-                <span style={{ color: 'var(--accent-gold)' }}>{cegTotalBadges}/8 seals</span>
-              </div>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-3 space-y-4">
-              <div>
-                <div
-                  className="px-2 mb-1.5 pb-1 border-b flex items-center gap-1.5 text-[10px] font-mono-eng font-bold uppercase tracking-wider"
-                  style={{ borderColor: 'var(--border-subtle)', color: 'var(--accent-gold)' }}
-                >
-                  <Cpu className="w-3 h-3 shrink-0" />
-                  <span>Chapter I · Core ISA &amp; C (1–4)</span>
-                </div>
-                <div className="space-y-1">{cegPhase1.map(renderCegModuleButton)}</div>
-              </div>
-
-              <div>
-                <div
-                  className="px-2 mb-1.5 pb-1 border-b flex items-center gap-1.5 text-[10px] font-mono-eng font-bold uppercase tracking-wider"
-                  style={{ borderColor: 'var(--border-subtle)', color: 'var(--accent-gold)' }}
-                >
-                  <ScrollText className="w-3 h-3 shrink-0" />
-                  <span>Chapter II · Peripherals &amp; I/O (5–8)</span>
-                </div>
-                <div className="space-y-1">{cegPhase2.map(renderCegModuleButton)}</div>
-              </div>
-
-              <div>
-                <div
-                  className="px-2 mb-1.5 pb-1 border-b flex items-center gap-1.5 text-[10px] font-mono-eng font-bold uppercase tracking-wider"
-                  style={{ borderColor: 'var(--border-subtle)', color: 'var(--accent-gold)' }}
-                >
-                  <ClipboardCheck className="w-3 h-3 shrink-0" />
-                  <span>Assessments · Exam Zone</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onOpenExamZone();
-                    onCloseMobile();
-                  }}
-                  style={
-                    examZoneOpen
-                      ? { backgroundColor: 'var(--bg-surface-soft)', borderColor: 'var(--accent-gold)' }
-                      : { borderColor: 'transparent' }
-                  }
-                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg border text-left transition-colors ${
-                    examZoneOpen ? 'opacity-100 font-bold' : 'opacity-85 hover:opacity-100 hover:bg-black/15'
-                  }`}
-                >
-                  <ClipboardCheck
-                    className="w-4 h-4 shrink-0"
-                    style={{ color: examZoneOpen ? 'var(--accent-gold)' : 'var(--accent)' }}
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-semibold truncate">Exam Zone Simulator</div>
-                    <div className="text-[10px] opacity-65 truncate">
-                      Midterm · Final · Code &amp; MCQ Blitz
-                    </div>
-                  </div>
-                </button>
-              </div>
-
-              <div>
-                <div
-                  className="px-2 mb-1.5 pb-1 border-b flex items-center gap-1.5 text-[10px] font-mono-eng font-bold uppercase tracking-wider"
-                  style={{ borderColor: 'var(--border-subtle)', color: 'var(--accent-gold)' }}
-                >
-                  <BookOpen className="w-3 h-3 shrink-0" />
-                  <span>Reference · ISA &amp; Regs</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onOpenFormulas();
-                    onCloseMobile();
-                  }}
-                  style={
-                    formulasOpen
-                      ? {
-                          backgroundColor: 'var(--bg-surface-soft)',
-                          borderColor: 'var(--accent-gold)',
-                          color: 'var(--accent-gold)',
-                        }
-                      : undefined
-                  }
-                  className="w-full flex items-center justify-between gap-2 px-3 py-2 skewl-tactile-btn skewl-surface-soft text-left"
-                  title="Open CEG 3136 Architecture Compendium"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <BookOpen className="w-4 h-4 shrink-0" style={{ color: 'var(--accent-gold)' }} />
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold truncate">Architecture Compendium</div>
                       <div className="text-[10px] font-mono-eng opacity-70 truncate">
-                        Mod 1–8 C, ISA &amp; registers
+                        {activePack.manifest.compendiumSubtitle}
                       </div>
                     </div>
                   </div>
@@ -642,7 +482,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <p className="leading-relaxed">
               {activeCourse
                 ? activeCourse.description
-                : 'Select a course above to open its interactive quest log, or add another university course.'}
+                : courses.length === 0
+                  ? 'No courses installed yet. Choose courses from the GitHub Course Catalog on Home to install them on demand.'
+                  : 'Select an installed course above to open its interactive quest log, or install more courses from the GitHub Catalog.'}
             </p>
           </div>
         )}

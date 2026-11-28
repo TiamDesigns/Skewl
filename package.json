@@ -1,7 +1,7 @@
 {
   "name": "skewl",
   "private": true,
-  "version": "1.5.2",
+  "version": "1.6.0",
   "description": "Skewl — Multi-course interactive desktop study studio featuring ELG 2138 Circuit Theory I & CEG 3136 Computer Architecture II",
   "author": "Skewl",
   "repository": {
@@ -25,6 +25,8 @@
     "version:fix": "node scripts/version.cjs --bump=fix",
     "version:feature": "node scripts/version.cjs --bump=feature",
     "version:major": "node scripts/version.cjs --bump=major",
+    "courses:build": "node scripts/build-courses.mjs",
+    "courses:publish": "node scripts/build-courses.mjs && node scripts/publish-courses.cjs",
     "release:all": "npm run android:build && npm run desktop:build",
     "release:github": "node scripts/publish-github-release.cjs"
   },

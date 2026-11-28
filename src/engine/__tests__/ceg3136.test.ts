@@ -292,7 +292,10 @@ describe('CEG 3136 Curriculum, Lessons, MCQ Bank, Exam Zone & Study Planner', ()
   });
 
   it('integrates CEG 3136 modules & completion status into studyPlanner', () => {
-    const cegCourse = BUILTIN_COURSES[1]!;
+    const cegCourse = {
+      ...BUILTIN_COURSES[1]!,
+      modules: CEG_CURRICULUM_MODULES.map((m) => ({ ...m, subtitleRef: m.lectureRef })),
+    };
     const customCegProgress = structuredClone(INITIAL_CEG_PROGRESS);
     customCegProgress.arch1.subStreaks = {
       'int-flags': 5,
@@ -324,7 +327,7 @@ describe('CEG 3136 Curriculum, Lessons, MCQ Bank, Exam Zone & Study Planner', ()
           createdAt: Date.now(),
         },
       ],
-      courses: BUILTIN_COURSES,
+      courses: [cegCourse],
       circuitProgress: INITIAL_PROGRESS,
       cegProgress: customCegProgress,
       todayIso: '2099-12-01',

@@ -1,0 +1,9 @@
+@import "tailwindcss/theme.css" theme(reference);
+@import "tailwindcss/utilities.css" source(none);
+@custom-variant dark (&:where(.dark, .dark *));
+@source "../../../components/modules";
+@source "../../../components/schematic";
+@source "../../../components/common/ExamZoneView.tsx";
+@source "../../../components/common/SectionLessonView.tsx";
+@source "../../../components/common/CircuitBuilderCanvas.tsx";
+@source "./";

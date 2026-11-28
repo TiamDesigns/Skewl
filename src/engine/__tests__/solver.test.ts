@@ -1265,14 +1265,19 @@ describe('Lives, Section Sequencing, Lessons/Examples (Tier<=3), and Scratchpad 
         },
       };
 
-      const elgTopics = getCourseTopicOptions(BUILTIN_COURSES[0], progress);
+      const elgCourse: CourseDefinition = {
+        ...BUILTIN_COURSES[0],
+        modules: CURRICULUM_MODULES.map((m) => ({ ...m, subtitleRef: m.weekRef })),
+      };
+
+      const elgTopics = getCourseTopicOptions(elgCourse, progress);
       expect(elgTopics.some((t) => t.key === 'elg-2138:mod1' && t.completed)).toBe(true);
       expect(elgTopics.some((t) => t.key === 'elg-2138:mod3:nodal-supernode')).toBe(true);
 
       const result = generateBalancedStudyPlan({
         todayIso: today,
         dailyStudyMinutes: 120,
-        courses: [BUILTIN_COURSES[0], customCourse],
+        courses: [elgCourse, customCourse],
         circuitProgress: progress,
         exams: [
           {

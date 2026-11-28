@@ -1,8 +1,7 @@
 import type { CourseDefinition } from '../courses/registry';
-import { CURRICULUM_MODULES, getModuleSubjectCompletion, getSubjectStreak } from './curriculum';
-import { CEG_CURRICULUM_MODULES, getCegModuleSubjectCompletion } from './ceg3136/curriculum';
+import { getModuleSubjectCompletion, getSubjectStreak } from './progression';
 import type { CegProgress } from './ceg3136/types';
-import type { AppProgress } from './types';
+import type { AppProgress, ModuleProgress } from './types';
 
 export const STUDY_PLANNER_STORAGE_KEY = 'skewl_study_planner_v1';
 
@@ -147,43 +146,20 @@ export function saveStudyPlannerState(state: StudyPlannerState): void {
 
 export function getCourseTopicOptions(
   course: CourseDefinition,
-  circuitProgress: AppProgress,
-  cegProgress?: CegProgress,
+  courseProgressOrCircuit: Record<string, ModuleProgress> | AppProgress,
+  legacyCegProgress?: CegProgress,
 ): CourseExamTopicOption[] {
-  if (course.engine === 'circuit-theory-1') {
-    const opts: CourseExamTopicOption[] = [];
-    for (const mod of CURRICULUM_MODULES) {
-      const modProg = circuitProgress[mod.id];
-      const modComp = getModuleSubjectCompletion(mod, modProg);
-      const modKey = `${course.id}:${mod.id}`;
-      opts.push({
-        key: modKey,
-        label: `Mod ${mod.number} · ${mod.shortTitle}`,
-        courseId: course.id,
-        moduleId: mod.id,
-        completed: modComp.allCompleted || Boolean(modProg?.badgeEarned),
-      });
-      for (const subj of mod.subjects) {
-        const streak = getSubjectStreak(modProg, subj.id);
-        opts.push({
-          key: `${course.id}:${mod.id}:${subj.id}`,
-          label: `Mod ${mod.number} → ${subj.label}`,
-          courseId: course.id,
-          moduleId: mod.id,
-          subjectId: subj.id,
-          parentModuleKey: modKey,
-          completed: streak >= mod.targetDrills,
-        });
-      }
-    }
-    return opts;
-  }
+  if (course.modules && course.modules.length > 0) {
+    const progressMap = (
+      course.engine === 'comp-arch-2' && legacyCegProgress
+        ? legacyCegProgress
+        : courseProgressOrCircuit
+    ) as Record<string, ModuleProgress> | undefined;
 
-  if (course.engine === 'comp-arch-2') {
     const opts: CourseExamTopicOption[] = [];
-    for (const mod of CEG_CURRICULUM_MODULES) {
-      const modProg = cegProgress?.[mod.id];
-      const modComp = getCegModuleSubjectCompletion(mod, modProg);
+    for (const mod of course.modules) {
+      const modProg = progressMap?.[mod.id];
+      const modComp = getModuleSubjectCompletion(mod, modProg);
       const modKey = `${course.id}:${mod.id}`;
       opts.push({
         key: modKey,
@@ -235,7 +211,8 @@ interface InternalExamTask {
 export function generateBalancedStudyPlan(params: {
   exams: CalendarExam[];
   courses: CourseDefinition[];
-  circuitProgress: AppProgress;
+  courseProgressMap?: Record<string, Record<string, ModuleProgress>>;
+  circuitProgress?: AppProgress;
   cegProgress?: CegProgress;
   todayIso?: string;
   dailyStudyMinutes?: number;
@@ -259,7 +236,12 @@ export function generateBalancedStudyPlan(params: {
   const courseById = new Map(params.courses.map((c) => [c.id, c]));
   const topicOptionMap = new Map<string, CourseExamTopicOption>();
   for (const c of params.courses) {
-    for (const opt of getCourseTopicOptions(c, params.circuitProgress, params.cegProgress)) {
+    const progressForCourse: Record<string, ModuleProgress> =
+      params.courseProgressMap?.[c.id] ??
+      (c.engine === 'comp-arch-2' && params.cegProgress
+        ? (params.cegProgress as unknown as Record<string, ModuleProgress>)
+        : ((params.circuitProgress ?? {}) as unknown as Record<string, ModuleProgress>));
+    for (const opt of getCourseTopicOptions(c, progressForCourse)) {
       topicOptionMap.set(opt.key, opt);
     }
   }

@@ -18,9 +18,6 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { CourseDefinition } from '../../courses/registry';
-import { CURRICULUM_MODULES } from '../../engine/curriculum';
-import { CEG_CURRICULUM_MODULES } from '../../engine/ceg3136/curriculum';
-import type { CegProgress } from '../../engine/ceg3136/types';
 import {
   checkReminderPermissionStatus,
   requestReminderPermission,
@@ -38,13 +35,12 @@ import {
   type StudyGoal,
   type StudyPlannerState,
 } from '../../engine/studyPlanner';
-import type { AppProgress } from '../../engine/types';
+import type { ModuleProgress } from '../../engine/types';
 import { EngText } from '../common/EngText';
 
 interface StudyPlannerHubProps {
   courses: CourseDefinition[];
-  circuitProgress: AppProgress;
-  cegProgress?: CegProgress;
+  courseProgressMap: Record<string, Record<string, ModuleProgress>>;
   plannerState: StudyPlannerState;
   onChangePlannerState: (next: StudyPlannerState) => void;
   onOpenModule?: (courseId: string, moduleId?: string, subjectId?: string) => void;
@@ -78,8 +74,7 @@ function buildCalendarGridDays(year: number, monthIdx: number): Array<{ iso: str
 
 export const StudyPlannerHub: React.FC<StudyPlannerHubProps> = ({
   courses,
-  circuitProgress,
-  cegProgress,
+  courseProgressMap,
   plannerState,
   onChangePlannerState,
   onOpenModule,
@@ -102,7 +97,7 @@ export const StudyPlannerHub: React.FC<StudyPlannerHubProps> = ({
   const [reminderNotice, setReminderNotice] = useState<string | null>(null);
 
   // Goal creation state
-  const [goalCourseId, setGoalCourseId] = useState<string>(courses[0]?.id ?? 'elg-2138');
+  const [goalCourseId, setGoalCourseId] = useState<string>(courses[0]?.id ?? '');
   const [goalOptionKey, setGoalOptionKey] = useState<string>('');
   const [goalCustomTitle, setGoalCustomTitle] = useState<string>('');
   const [goalDueDate, setGoalDueDate] = useState<string>(() => addDaysIso(todayIso, 7));
@@ -112,7 +107,7 @@ export const StudyPlannerHub: React.FC<StudyPlannerHubProps> = ({
   );
 
   // Exam creation state
-  const [examCourseId, setExamCourseId] = useState<string>(courses[0]?.id ?? 'elg-2138');
+  const [examCourseId, setExamCourseId] = useState<string>(courses[0]?.id ?? '');
   const [examTitle, setExamTitle] = useState('');
   const [examDate, setExamDate] = useState<string>(() => addDaysIso(todayIso, 14));
   const [examTime, setExamTime] = useState('09:00');
@@ -158,10 +153,23 @@ export const StudyPlannerHub: React.FC<StudyPlannerHubProps> = ({
     }
   };
 
+  useEffect(() => {
+    if (courses.length === 0) return;
+    if (!courses.some((c) => c.id === goalCourseId)) {
+      setGoalCourseId(courses[0].id);
+    }
+    if (!courses.some((c) => c.id === examCourseId)) {
+      setExamCourseId(courses[0].id);
+    }
+  }, [courses, goalCourseId, examCourseId]);
+
   const goalCourse = courses.find((c) => c.id === goalCourseId) ?? courses[0];
   const goalCourseOptions = useMemo(
-    () => (goalCourse ? getCourseTopicOptions(goalCourse, circuitProgress, cegProgress) : []),
-    [goalCourse, circuitProgress, cegProgress],
+    () =>
+      goalCourse
+        ? getCourseTopicOptions(goalCourse, courseProgressMap[goalCourse.id] ?? {})
+        : [],
+    [goalCourse, courseProgressMap],
   );
 
   useEffect(() => {
@@ -256,8 +264,7 @@ export const StudyPlannerHub: React.FC<StudyPlannerHubProps> = ({
     const result = generateBalancedStudyPlan({
       exams: plannerState.exams,
       courses,
-      circuitProgress,
-      cegProgress,
+      courseProgressMap,
       todayIso,
       dailyStudyMinutes: plannerState.dailyStudyMinutes,
     });
@@ -995,12 +1002,9 @@ export const StudyPlannerHub: React.FC<StudyPlannerHubProps> = ({
                           Check Off Modules &amp; Sections Covered on This Exam:
                         </div>
 
-                        {course.engine === 'circuit-theory-1' || course.engine === 'comp-arch-2' ? (
+                        {course.modules && course.modules.length > 0 ? (
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                            {(course.engine === 'comp-arch-2'
-                              ? CEG_CURRICULUM_MODULES
-                              : CURRICULUM_MODULES
-                            ).map((mod) => {
+                            {course.modules.map((mod) => {
                               const modKey = `${course.id}:${mod.id}`;
                               const modChecked = exam.checkedTopicKeys.includes(modKey);
                               return (
@@ -1028,10 +1032,10 @@ export const StudyPlannerHub: React.FC<StudyPlannerHubProps> = ({
                                             checked={exam.checkedTopicKeys.includes(subKey)}
                                             onChange={() => toggleExamTopicKey(exam.id, subKey)}
                                           />
-                                          {course.engine === 'comp-arch-2' ? (
-                                            <span>{sub.label}</span>
-                                          ) : (
+                                          {course.useEngText ? (
                                             <EngText text={sub.label} />
+                                          ) : (
+                                            <span>{sub.label}</span>
                                           )}
                                         </label>
                                       );

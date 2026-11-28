@@ -7,10 +7,10 @@ interface DesktopMenuEvent {
     | 'toggle-formulas'
     | 'open-tablet'
     | 'open-update-modal'
+    | 'open-catalog'
+    | 'select-course-module'
     | 'toggle-theme'
-    | 'set-theme'
-    | 'select-module'
-    | 'select-ceg-module';
+    | 'set-theme';
   payload?: string;
 }
 
@@ -43,6 +43,35 @@ declare global {
     silent: boolean;
   }
 
+  interface DesktopCourseMenuEntry {
+    id: string;
+    code: string;
+    title: string;
+    modules: Array<{ id: string; number: number; shortTitle: string }>;
+  }
+
+  interface DesktopCourseAPI {
+    fetchCatalog: () => Promise<{
+      catalog: import('./courses/coursePackTypes').CourseCatalog;
+      fromCache: boolean;
+    }>;
+    listInstalled: () => Promise<import('./courses/coursePackTypes').InstalledCourseRecord[]>;
+    readBundle: (
+      courseId: string,
+    ) => Promise<{
+      manifest: import('./courses/coursePackTypes').CoursePackManifest;
+      code: string;
+    } | null>;
+    install: (
+      manifest: import('./courses/coursePackTypes').CoursePackManifest,
+      catalogBaseUrl?: string,
+    ) => Promise<{
+      manifest: import('./courses/coursePackTypes').CoursePackManifest;
+      code: string;
+    }>;
+    uninstall: (courseId: string) => Promise<{ ok: boolean }>;
+  }
+
   interface DesktopAPI {
     isDesktop: boolean;
     platform: string;
@@ -60,6 +89,8 @@ declare global {
     downloadUpdate?: () => Promise<{ ok: boolean; openedBrowser?: boolean; state: DesktopUpdateState }>;
     installUpdate?: () => Promise<{ ok: boolean }>;
     openReleasePage?: () => Promise<{ ok: boolean; url: string }>;
+    syncCourseMenu?: (courses: DesktopCourseMenuEntry[]) => Promise<{ ok: boolean }>;
+    courses?: DesktopCourseAPI;
     onUpdateState?: (callback: (state: DesktopUpdateState) => void) => () => void;
     onMenuAction: (callback: (event: DesktopMenuEvent) => void) => () => void;
   }

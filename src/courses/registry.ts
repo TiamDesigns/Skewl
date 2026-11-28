@@ -1,3 +1,5 @@
+import type { CourseModuleMeta } from './coursePackTypes';
+
 export interface CustomCourseTopic {
   id: string;
   title: string;
@@ -11,7 +13,12 @@ export interface CourseDefinition {
   subtitle: string;
   description: string;
   accentHex: string;
-  engine: 'circuit-theory-1' | 'comp-arch-2' | 'custom-syllabus';
+  engine: 'course-pack' | 'circuit-theory-1' | 'comp-arch-2' | 'custom-syllabus';
+  modules?: CourseModuleMeta[];
+  useEngText?: boolean;
+  packVersion?: string;
+  openButtonLabel?: string;
+  installedAt?: number;
   topics?: CustomCourseTopic[];
   notes?: string;
 }

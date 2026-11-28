@@ -3,10 +3,12 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { startTabletServer } = require('../scripts/tablet-server.cjs');
 const { initAutoUpdater } = require('./updater.cjs');
+const { initCourseStore } = require('./courseStore.cjs');
 
 let mainWindow = null;
 let tabletServerState = null;
 let updaterController = null;
+let installedMenuCourses = [];
 
 const isDev = Boolean(process.env.ELECTRON_RENDERER_URL);
 const isSmokeTest = process.argv.includes('--smoke-test');
@@ -25,7 +27,8 @@ function sendMenuAction(action, payload) {
   }
 }
 
-function buildAppMenu() {
+function buildAppMenu(courses = installedMenuCourses) {
+  installedMenuCourses = Array.isArray(courses) ? courses : [];
   const template = [
     {
       label: 'Skewl',
@@ -55,31 +58,31 @@ function buildAppMenu() {
       ],
     },
     {
-      label: 'ELG 2138',
+      label: 'Courses',
       submenu: [
-        { label: '1. Elements, PSC & Tellegen', accelerator: 'CmdOrCtrl+1', click: () => sendMenuAction('select-module', 'mod1') },
-        { label: '2. Ohm, KCL/KVL, Dividers & Metering', accelerator: 'CmdOrCtrl+2', click: () => sendMenuAction('select-module', 'mod2') },
-        { label: '3. Nodal & Mesh + Supernode/Supermesh Lasso', accelerator: 'CmdOrCtrl+3', click: () => sendMenuAction('select-module', 'mod3') },
-        { label: '4. Theorems, Thévenin & Max Power', accelerator: 'CmdOrCtrl+4', click: () => sendMenuAction('select-module', 'mod4') },
+        {
+          label: 'All Courses Hub',
+          accelerator: 'CmdOrCtrl+H',
+          click: () => sendMenuAction('go-home'),
+        },
+        {
+          label: 'Browse GitHub Course Catalog...',
+          click: () => sendMenuAction('open-catalog'),
+        },
         { type: 'separator' },
-        { label: '5. Energy Storage & Initial Conditions (0⁻, 0⁺, ∞)', accelerator: 'CmdOrCtrl+5', click: () => sendMenuAction('select-module', 'mod5') },
-        { label: '6. First-Order RL/RC Complete Response', accelerator: 'CmdOrCtrl+6', click: () => sendMenuAction('select-module', 'mod6') },
-        { label: '7. Sinusoidal RLC Steady-State Response', accelerator: 'CmdOrCtrl+7', click: () => sendMenuAction('select-module', 'mod7') },
-        { label: '8. AC Steady-State Power Analysis (I & II)', accelerator: 'CmdOrCtrl+8', click: () => sendMenuAction('select-module', 'mod8') },
-      ],
-    },
-    {
-      label: 'CEG 3136',
-      submenu: [
-        { label: '1. Data Representation, Fixed/Float & Bit Ops', click: () => sendMenuAction('select-ceg-module', 'arch1') },
-        { label: '2. STM32 Memory Map & GPIO Drivers', click: () => sendMenuAction('select-ceg-module', 'arch2') },
-        { label: '3. ARM Cortex-M4 ISA, Flags & Addressing', click: () => sendMenuAction('select-ceg-module', 'arch3') },
-        { label: '4. Branches, IT Blocks, Loops, Stack & AAPCS', click: () => sendMenuAction('select-ceg-module', 'arch4') },
-        { type: 'separator' },
-        { label: '5. Interrupts, NVIC, EXTI & DMA', click: () => sendMenuAction('select-ceg-module', 'arch5') },
-        { label: '6. SysTick, Timers, PWM & Input Capture', click: () => sendMenuAction('select-ceg-module', 'arch6') },
-        { label: '7. Analog Conversion: ADC & DAC', click: () => sendMenuAction('select-ceg-module', 'arch7') },
-        { label: '8. Serial Protocols: UART, SPI, I2C & USB', click: () => sendMenuAction('select-ceg-module', 'arch8') },
+        ...(installedMenuCourses.length === 0
+          ? [{ label: 'No courses installed yet', enabled: false }]
+          : installedMenuCourses.map((course) => ({
+              label: `${course.code} · ${course.title}`,
+              submenu: (course.modules || []).map((mod) => ({
+                label: `${mod.number}. ${mod.shortTitle}`,
+                click: () =>
+                  sendMenuAction(
+                    'select-course-module',
+                    JSON.stringify({ courseId: course.id, moduleId: mod.id }),
+                  ),
+              })),
+            }))),
       ],
     },
     {
@@ -239,6 +242,12 @@ if (!gotSingleInstanceLock) {
   app.quit();
 } else {
   updaterController = initAutoUpdater({ getMainWindow: () => mainWindow, isSmokeTest });
+  initCourseStore();
+
+  ipcMain.handle('desktop:sync-course-menu', (_event, courses) => {
+    buildAppMenu(courses);
+    return { ok: true };
+  });
 
   app.on('second-instance', () => {
     if (mainWindow) {

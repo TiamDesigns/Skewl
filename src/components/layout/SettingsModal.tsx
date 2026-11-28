@@ -13,12 +13,8 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { CURRICULUM_MODULES, getModuleSubjectCompletion } from '../../engine/curriculum';
-import {
-  CEG_CURRICULUM_MODULES,
-  getCegModuleSubjectCompletion,
-} from '../../engine/ceg3136/curriculum';
-import type { CegModuleId, CegProgress } from '../../engine/ceg3136/types';
+import type { CoursePackPlugin } from '../../courses/coursePackTypes';
+import { getModuleSubjectCompletion } from '../../engine/progression';
 import {
   exportPageToPng,
   exportScratchpadToJson,
@@ -35,7 +31,7 @@ import {
   type TrashedScratchpad,
 } from '../../engine/scratchpadStore';
 import { APP_THEMES, type ThemeId } from '../../engine/themes';
-import type { AppProgress, ModuleId } from '../../engine/types';
+import type { ModuleProgress } from '../../engine/types';
 
 export type SettingsTab = 'appearance' | 'scratchpads' | 'tablet' | 'progress';
 
@@ -57,12 +53,10 @@ interface SettingsModalProps {
   onEmptyScratchpadTrash: () => void;
   onImportScratchpad: (pad: SavedScratchpad) => void;
   onOpenTabletSync: () => void;
-  progress: AppProgress;
-  activeModule: ModuleId;
-  activeSubjectId: string;
-  activeCourseEngine?: 'circuit-theory-1' | 'comp-arch-2' | 'custom-syllabus';
-  cegProgress?: CegProgress;
-  activeCegModule?: CegModuleId;
+  activePack?: CoursePackPlugin | null;
+  activeCourseProgress?: Record<string, ModuleProgress>;
+  activeModuleId?: string;
+  activeSubjectId?: string;
   onResetCurrentSection: () => void;
   onResetAllProgress: () => void;
   updateState?: DesktopUpdateState | null;
@@ -87,12 +81,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onEmptyScratchpadTrash,
   onImportScratchpad,
   onOpenTabletSync,
-  progress,
-  activeModule,
+  activePack,
+  activeCourseProgress,
+  activeModuleId,
   activeSubjectId,
-  activeCourseEngine = 'circuit-theory-1',
-  cegProgress,
-  activeCegModule = 'arch1',
   onResetCurrentSection,
   onResetAllProgress,
   updateState,
@@ -133,17 +125,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   if (!open) return null;
 
-  const isCegActive = activeCourseEngine === 'comp-arch-2';
-  const completedQuests = isCegActive
-    ? CEG_CURRICULUM_MODULES.filter((m) =>
-        getCegModuleSubjectCompletion(m, cegProgress?.[m.id]).allCompleted,
+  const totalModules = activePack?.modules.length ?? 0;
+  const completedQuests = activePack
+    ? activePack.modules.filter((m) =>
+        getModuleSubjectCompletion(m, activeCourseProgress?.[m.id]).allCompleted,
       ).length
-    : CURRICULUM_MODULES.filter((m) =>
-        getModuleSubjectCompletion(m, progress[m.id]).allCompleted,
-      ).length;
-  const activeMeta = isCegActive
-    ? CEG_CURRICULUM_MODULES.find((m) => m.id === activeCegModule)
-    : CURRICULUM_MODULES.find((m) => m.id === activeModule);
+    : 0;
+  const activeMeta = activePack?.modules.find((m) => m.id === activeModuleId);
   const activeSubject = activeMeta?.subjects.find((s) => s.id === activeSubjectId);
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -970,85 +958,99 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {tab === 'progress' && (
             <div className="space-y-4">
-              <div className="skewl-plaque p-4 space-y-1.5">
-                <div className="font-mono-eng font-bold text-[11px] uppercase tracking-wider opacity-75">
-                  Campaign Summary
-                </div>
-                <div className="text-sm font-display-ghibli font-bold">
-                  {completedQuests}/8 {isCegActive ? 'CEG 3136' : 'ELG 2138'} Quests Completed
-                </div>
-                {activeMeta && activeSubject && (
-                  <div className="opacity-80">
-                    Current section: Quest {activeMeta.number} ·{' '}
-                    {activeSubject.label.replace(/^\d+\.\s*/, '')}
+              {activePack ? (
+                <>
+                  <div className="skewl-plaque p-4 space-y-1.5">
+                    <div className="font-mono-eng font-bold text-[11px] uppercase tracking-wider opacity-75">
+                      Campaign Summary
+                    </div>
+                    <div className="text-sm font-display-ghibli font-bold">
+                      {completedQuests}/{totalModules} {activePack.manifest.code} Quests Completed
+                    </div>
+                    {activeMeta && activeSubject && (
+                      <div className="opacity-80">
+                        Current section: Quest {activeMeta.number} ·{' '}
+                        {activeSubject.label.replace(/^\d+\.\s*/, '')}
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="skewl-plaque p-3.5 space-y-2">
-                  <div className="font-bold">Restart Current Section</div>
-                  <p className="text-[11px] opacity-80">
-                    Resets only the active section back to Tier 1 (0/5) with 3 fresh lives.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onResetCurrentSection();
-                      onClose();
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 skewl-tactile-btn skewl-surface font-bold"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Reset Section Streak</span>
-                  </button>
-                </div>
-
-                <div
-                  className="skewl-plaque p-3.5 space-y-2"
-                  style={{ borderColor: 'var(--accent-terracotta)' }}
-                >
-                  <div className="font-bold" style={{ color: 'var(--accent-terracotta)' }}>
-                    Reset All Quest Progress
-                  </div>
-                  <p className="text-[11px] opacity-80">
-                    Clears all streaks, completed quests, mastery seals, and section lives across Modules 1–8.
-                  </p>
-                  {!confirmResetAll ? (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmResetAll(true)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 skewl-tactile-btn skewl-surface font-bold"
-                      style={{ color: 'var(--accent-terracotta)' }}
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      <span>Reset Quest Progress</span>
-                    </button>
-                  ) : (
-                    <div className="flex items-center gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="skewl-plaque p-3.5 space-y-2">
+                      <div className="font-bold">Restart Current Section</div>
+                      <p className="text-[11px] opacity-80">
+                        Resets only the active section back to Tier 1 (0/5) with 3 fresh lives.
+                      </p>
                       <button
                         type="button"
                         onClick={() => {
-                          onResetAllProgress();
-                          setConfirmResetAll(false);
+                          onResetCurrentSection();
                           onClose();
                         }}
-                        className="px-3 py-1.5 skewl-tactile-btn text-white font-bold"
-                        style={{ backgroundColor: 'var(--accent-terracotta)' }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 skewl-tactile-btn skewl-surface font-bold"
                       >
-                        Confirm Full Reset
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmResetAll(false)}
-                        className="px-2.5 py-1.5 skewl-tactile-btn skewl-surface font-bold"
-                      >
-                        Cancel
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Reset Section Streak</span>
                       </button>
                     </div>
-                  )}
+
+                    <div
+                      className="skewl-plaque p-3.5 space-y-2"
+                      style={{ borderColor: 'var(--accent-terracotta)' }}
+                    >
+                      <div className="font-bold" style={{ color: 'var(--accent-terracotta)' }}>
+                        Reset All Quest Progress
+                      </div>
+                      <p className="text-[11px] opacity-80">
+                        Clears all streaks, completed quests, mastery seals, and section lives across {activePack.manifest.code} Modules 1–{totalModules}.
+                      </p>
+                      {!confirmResetAll ? (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmResetAll(true)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 skewl-tactile-btn skewl-surface font-bold"
+                          style={{ color: 'var(--accent-terracotta)' }}
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>Reset Quest Progress</span>
+                        </button>
+                      ) : (
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onResetAllProgress();
+                              setConfirmResetAll(false);
+                              onClose();
+                            }}
+                            className="px-3 py-1.5 skewl-tactile-btn text-white font-bold"
+                            style={{ backgroundColor: 'var(--accent-terracotta)' }}
+                          >
+                            Confirm Full Reset
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmResetAll(false)}
+                            className="px-2.5 py-1.5 skewl-tactile-btn skewl-surface font-bold"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="skewl-plaque p-4 space-y-1.5">
+                  <div className="font-mono-eng font-bold text-[11px] uppercase tracking-wider opacity-75">
+                    Campaign Summary
+                  </div>
+                  <div className="text-sm font-display-ghibli font-bold">No Course Active</div>
+                  <p className="text-[11px] opacity-80">
+                    Open an installed course to view or reset its quest progress.
+                  </p>
                 </div>
-              </div>
+              )}
             </div>
           )}
         </div>
