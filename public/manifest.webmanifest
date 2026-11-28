@@ -1,7 +1,7 @@
 {
   "name": "Skewl · Interactive Course Studio",
   "short_name": "Skewl",
-  "description": "Offline-first interactive course studio featuring ELG 2138 Circuit Theory I with live MNA solver, circuit schematics, and streak progression.",
+  "description": "Offline-first interactive course studio featuring ELG 2138 Circuit Theory I and CEG 3136 Computer Architecture II with live MNA solver, ARM/C code-tracing workbench, and streak progression.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

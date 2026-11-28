@@ -9,7 +9,15 @@ import {
   generateMod7RLCSinusoidProblem,
   generateMod8ACPowerProblem,
 } from './circuitGenerators';
+import {
+  buildSwitchingTask,
+  buildTwoTerminalTask,
+  gradeCircuitBuildTask,
+  type CircuitBuildTask,
+  type CircuitGradeResult,
+} from './circuitBuilderGrader';
 import { formatCleanNumber, isNumericClose, normalizeAngleDeg, roundClean } from './curriculum';
+import type { ScratchPageData } from './scratchpadStore';
 import { solveCircuit } from './solver';
 import type { CircuitNetlist, SolvedCircuitState } from './types';
 
@@ -35,6 +43,7 @@ export interface ExamQuestion {
   netlist: CircuitNetlist;
   solved: SolvedCircuitState;
   stages?: Array<{ id: string; label: string; netlist: CircuitNetlist }>;
+  circuitBuildTask?: CircuitBuildTask;
   fields: ExamField[];
   solutionSteps: string[];
 }
@@ -63,6 +72,7 @@ export interface ExamQuestionGrade {
   pointsEarned: number;
   pointsPossible: number;
   fieldResults: ExamFieldGrade[];
+  circuitGrade?: CircuitGradeResult;
 }
 
 export interface ExamGradeReport {
@@ -319,9 +329,16 @@ function makeMod4TheveninQuestion(num: number, mode: 'midterm24-bridge' | 'midte
     points: 10,
     topicBadge: 'Ch. 5 · Thévenin & Max Power',
     title: p.netlist.title,
-    prompt: 'Determine V_oc, Thévenin resistance R_Th, short-circuit current I_sc, and maximum load power P_max across port a–b.',
+    prompt:
+      'Determine V_oc, Thévenin resistance R_Th, short-circuit current I_sc, and maximum load power P_max across port a–b, then build the Thévenin equivalent circuit below.',
     netlist: p.netlist,
     solved,
+    circuitBuildTask: buildTwoTerminalTask({
+      kind: 'thevenin',
+      expectedVoc: p.voc,
+      expectedRth: p.rth,
+      title: 'Build Thévenin Equivalent across Port a–b',
+    }),
     fields,
     solutionSteps: [
       `Open-circuit port voltage: V_oc = V_a − V_b = ${formatCleanNumber(p.voc, 3)} V.`,
@@ -338,6 +355,15 @@ function makeMod5Question(num: number): ExamQuestion {
   const nMinus = p.buildNetlistForStage('t0-minus');
   const nPlus = p.buildNetlistForStage('t0-plus');
   const nInf = p.buildNetlistForStage('t-inf');
+  const originalNetlist: CircuitNetlist = {
+    ...nMinus,
+    title: nMinus.title.replace(/\s*\([^)]*\)$/, '') + ' (Original Circuit)',
+    branches: nMinus.branches.map((b) => ({
+      ...b,
+      transientMode: 'normal' as const,
+      deactivatedState: 'active' as const,
+    })),
+  };
   const fields: ExamField[] = [
     { id: 'il0', label: 'i_L(0⁻)', unit: 'A', expected: p.iL0Minus, tolRel: 0.04, tolAbs: 0.1 },
     { id: 'vc10', label: 'v_C1(0⁻)', unit: 'V', expected: p.vC10Minus, tolRel: 0.04, tolAbs: 0.1 },
@@ -357,14 +383,20 @@ function makeMod5Question(num: number): ExamQuestion {
     topicBadge: 'Ch. 7 · Switching & Continuity',
     title: 'Initial Conditions & Post-Switch Jump',
     prompt:
-      'Analyze the pre-switch DC steady state (t = 0⁻), apply continuity across t = 0, and solve the instantaneous post-switch response (t = 0⁺) and equilibrium.',
-    netlist: nMinus,
+      'Build the t = 0⁻ DC steady-state equivalent (replace C with open, L with short, set switch for t < 0), then solve initial continuity, instantaneous t = 0⁺ response, and equilibrium.',
+    netlist: originalNetlist,
     solved: solveCircuit(nMinus),
     stages: [
       { id: 't0-minus', label: 't = 0⁻ (Pre-Switch)', netlist: nMinus },
       { id: 't0-plus', label: 't = 0⁺ (Post-Switch)', netlist: nPlus },
       { id: 't-inf', label: 't → ∞ (Equilibrium)', netlist: nInf },
     ],
+    circuitBuildTask: buildSwitchingTask({
+      stage: 't0-minus',
+      baseNetlist: nMinus,
+      stageNetlist: nMinus,
+      title: 'Build t = 0⁻ Pre-Switch Equivalent Circuit',
+    }),
     fields,
     solutionSteps: [
       `At t = 0⁻ (C Open, L Short): i_L(0⁻) = ${formatCleanNumber(p.iL0Minus, 3)} A, v_C1(0⁻) = ${formatCleanNumber(p.vC10Minus, 3)} V${kind === 'assign7-multi-storage' ? `, v_C2(0⁻) = ${formatCleanNumber(p.vC20Minus, 3)} V` : ''}.`,
@@ -383,6 +415,15 @@ function makeMod6Question(num: number): ExamQuestion {
   const nMinus = p.buildNetlistForStage('t0-minus');
   const nPlus = p.buildNetlistForStage('t0-plus');
   const nInf = p.buildNetlistForStage('t-inf');
+  const originalNetlist: CircuitNetlist = {
+    ...nMinus,
+    title: nMinus.title.replace(/\s*\([^)]*\)$/, '') + ' (Original Circuit)',
+    branches: nMinus.branches.map((b) => ({
+      ...b,
+      transientMode: 'normal' as const,
+      deactivatedState: 'active' as const,
+    })),
+  };
   const isCap = p.kind !== 'RL';
   return {
     id: `q-${num}-m6`,
@@ -390,14 +431,20 @@ function makeMod6Question(num: number): ExamQuestion {
     points: 10,
     topicBadge: `Ch. 8 · First-Order ${kind}`,
     title: `Complete Response of First-Order ${kind} Network`,
-    prompt: `Determine initial continuity ${isCap ? 'v_C(0⁺)' : 'i_L(0⁺)'}, steady-state ${isCap ? 'v_C(∞)' : 'i_L(∞)'}, post-switch Thévenin R_Th, and time constant τ.`,
-    netlist: nMinus,
+    prompt: `Build the t = 0⁻ DC equivalent circuit below, then determine initial continuity ${isCap ? 'v_C(0⁺)' : 'i_L(0⁺)'}, steady-state ${isCap ? 'v_C(∞)' : 'i_L(∞)'}, post-switch Thévenin R_Th, and time constant τ.`,
+    netlist: originalNetlist,
     solved: solveCircuit(nMinus),
     stages: [
       { id: 't0-minus', label: 't = 0⁻ (Pre-Switch)', netlist: nMinus },
       { id: 't0-plus', label: 't = 0⁺ (Post-Switch)', netlist: nPlus },
       { id: 't-inf', label: 't → ∞ (Final)', netlist: nInf },
     ],
+    circuitBuildTask: buildSwitchingTask({
+      stage: 't0-minus',
+      baseNetlist: nMinus,
+      stageNetlist: nMinus,
+      title: 'Build t = 0⁻ Pre-Switch Equivalent Circuit',
+    }),
     fields: [
       { id: 'x0', label: isCap ? 'v_C(0⁺)' : 'i_L(0⁺)', unit: p.unit, expected: p.x0Plus, tolRel: 0.04, tolAbs: 0.1 },
       { id: 'xinf', label: isCap ? 'v_C(∞)' : 'i_L(∞)', unit: p.unit, expected: p.xInf, tolRel: 0.04, tolAbs: 0.12 },
@@ -580,6 +627,7 @@ export function gradeExam(
   exam: GeneratedExam,
   answers: Record<string, Record<string, string>>,
   elapsedSeconds = 0,
+  circuitAnswers?: Record<string, ScratchPageData>,
 ): ExamGradeReport {
   const questionGrades: ExamQuestionGrade[] = exam.questions.map((q) => {
     const qAns = answers[q.id] ?? {};
@@ -603,8 +651,17 @@ export function gradeExam(
       };
     });
 
-    const correctCount = fieldResults.filter((r) => r.correct).length;
-    const rawPts = q.fields.length > 0 ? (correctCount / q.fields.length) * q.points : 0;
+    const fieldCorrectCount = fieldResults.filter((r) => r.correct).length;
+    const circuitGrade =
+      q.circuitBuildTask && circuitAnswers !== undefined
+        ? gradeCircuitBuildTask(
+            q.circuitBuildTask,
+            circuitAnswers[q.id] ?? q.circuitBuildTask.starterPage,
+          )
+        : undefined;
+    const totalItems = q.fields.length + (circuitGrade ? 1 : 0);
+    const correctCount = fieldCorrectCount + (circuitGrade?.correct ? 1 : 0);
+    const rawPts = totalItems > 0 ? (correctCount / totalItems) * q.points : 0;
     const pointsEarned = Math.round(rawPts * 2) / 2;
 
     return {
@@ -613,6 +670,7 @@ export function gradeExam(
       pointsEarned,
       pointsPossible: q.points,
       fieldResults,
+      ...(circuitGrade ? { circuitGrade } : {}),
     };
   });
 

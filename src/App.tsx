@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { BookOpen, Calculator, PanelLeft, PenTool } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { BookOpen, Calculator, Home, PanelLeft, PenTool } from 'lucide-react';
 import { BUILTIN_COURSES, type CourseDefinition } from './courses/registry';
 import {
   CURRICULUM_MODULES,
@@ -10,8 +10,16 @@ import {
   getSubjectStreak,
   INITIAL_PROGRESS,
   MAX_SECTION_LIVES,
-  type SectionRef,
 } from './engine/curriculum';
+import {
+  ALL_CEG_MOD_IDS,
+  CEG_CURRICULUM_MODULES,
+  DEFAULT_CEG_ACTIVE_SUBJECTS,
+  getCegModuleSubjectCompletion,
+  getNextCegSection,
+  INITIAL_CEG_PROGRESS,
+} from './engine/ceg3136/curriculum';
+import type { CegModuleId, CegProgress } from './engine/ceg3136/types';
 import {
   deleteScratchpadFromLibrary,
   emptyScratchpadTrash,
@@ -28,9 +36,16 @@ import {
   type ScratchpadPreferences,
   type TrashedScratchpad,
 } from './engine/scratchpadStore';
+import {
+  loadStudyPlannerState,
+  saveStudyPlannerState,
+  type StudyPlannerState,
+} from './engine/studyPlanner';
+import { syncPlannerReminders } from './engine/reminderService';
 import { APP_THEMES, getThemeMeta, type ThemeId } from './engine/themes';
 import type { AppProgress, ModuleId } from './engine/types';
 import { ActiveCircuitProvider, useActiveCircuit } from './components/schematic/ActiveCircuitContext';
+import { ActiveCodeProvider, useActiveCode } from './components/ceg3136/ActiveCodeContext';
 import { Sidebar } from './components/layout/Sidebar';
 import { FormulaDrawer } from './components/layout/FormulaDrawer';
 import { SettingsModal, type SettingsTab } from './components/layout/SettingsModal';
@@ -40,9 +55,16 @@ import { EngineeringCalculator } from './components/common/EngineeringCalculator
 import { StreakTierBanner } from './components/common/StreakTierBanner';
 import { SectionLessonView } from './components/common/SectionLessonView';
 import { ExamZoneView } from './components/common/ExamZoneView';
-import { OutOfLivesModal, SectionCompleteModal } from './components/common/SectionModals';
+import {
+  OutOfLivesModal,
+  SectionCompleteModal,
+  type SectionModalNextRef,
+} from './components/common/SectionModals';
 import { CourseHub } from './components/courses/CourseHub';
 import { CustomCourseView } from './components/courses/CustomCourseView';
+import { CegSectionLessonView } from './components/ceg3136/CegSectionLessonView';
+import { CegPracticeView } from './components/ceg3136/CegPracticeView';
+import { CegExamZoneView } from './components/ceg3136/CegExamZoneView';
 import { Module1PSC } from './components/modules/Module1PSC';
 import { Module2Resistive } from './components/modules/Module2Resistive';
 import { Module3Systematic } from './components/modules/Module3Systematic';
@@ -53,6 +75,7 @@ import { Module7RLCSinusoid } from './components/modules/Module7RLCSinusoid';
 import { Module8ACPower } from './components/modules/Module8ACPower';
 
 const STORAGE_PROGRESS_KEY = 'skewl_elg2138_progress_v3';
+const STORAGE_CEG_PROGRESS_KEY = 'skewl_ceg3136_progress_v1';
 const STORAGE_THEME_KEY = 'skewl_theme_v2';
 const STORAGE_COURSES_KEY = 'skewl_custom_courses_v1';
 const STORAGE_SIDEBAR_KEY = 'skewl_sidebar_open_v1';
@@ -72,10 +95,14 @@ const DEFAULT_ACTIVE_SUBJECTS: Record<ModuleId, string> = {
 
 function AppContent() {
   const { activeNetlist } = useActiveCircuit();
+  const { activeCode } = useActiveCode();
   const [activeCourseId, setActiveCourseId] = useState<string | 'hub'>('elg-2138');
   const [activeModule, setActiveModule] = useState<ModuleId>('mod1');
   const [activeSubjectByModule, setActiveSubjectByModule] =
     useState<Record<ModuleId, string>>(DEFAULT_ACTIVE_SUBJECTS);
+  const [activeCegModule, setActiveCegModule] = useState<CegModuleId>('arch1');
+  const [activeCegSubjectByModule, setActiveCegSubjectByModule] =
+    useState<Record<CegModuleId, string>>(DEFAULT_CEG_ACTIVE_SUBJECTS);
   const [studyViewMode, setStudyViewMode] = useState<'lesson' | 'practice'>('practice');
   const [examZoneOpen, setExamZoneOpen] = useState(false);
 
@@ -119,22 +146,25 @@ function AppContent() {
   });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  const [justLostLifeMod, setJustLostLifeMod] = useState<ModuleId | null>(null);
-  const [justResetMod, setJustResetMod] = useState<ModuleId | null>(null);
-  const [justBadgeMod, setJustBadgeMod] = useState<ModuleId | null>(null);
+  const [justLostLifeMod, setJustLostLifeMod] = useState<string | null>(null);
+  const [justResetMod, setJustResetMod] = useState<string | null>(null);
+  const [justBadgeMod, setJustBadgeMod] = useState<string | null>(null);
 
   const [sectionCompleteModal, setSectionCompleteModal] = useState<{
-    modId: ModuleId;
+    courseId: 'elg-2138' | 'ceg-3136';
+    courseCode: string;
+    modId: string;
     subjectId: string;
     sectionTitle: string;
     moduleNumber: number;
     badgeEarned: boolean;
     badgeName: string;
-    nextSection: SectionRef | null;
+    nextSection: SectionModalNextRef | null;
   } | null>(null);
 
   const [outOfLivesModal, setOutOfLivesModal] = useState<{
-    modId: ModuleId;
+    courseId: 'elg-2138' | 'ceg-3136';
+    modId: string;
     subjectId: string;
     sectionTitle: string;
   } | null>(null);
@@ -169,6 +199,18 @@ function AppContent() {
     return INITIAL_PROGRESS;
   });
 
+  const [cegProgress, setCegProgress] = useState<CegProgress>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_CEG_PROGRESS_KEY);
+      if (saved) {
+        return { ...INITIAL_CEG_PROGRESS, ...JSON.parse(saved) };
+      }
+    } catch {
+      // Fallback to initial progress
+    }
+    return INITIAL_CEG_PROGRESS;
+  });
+
   const allCourses = [...BUILTIN_COURSES, ...customCourses];
   const activeCourse = allCourses.find((c) => c.id === activeCourseId) ?? null;
   const activeThemeMeta = getThemeMeta(themeId);
@@ -187,12 +229,37 @@ function AppContent() {
   }, [progress]);
 
   useEffect(() => {
+    localStorage.setItem(STORAGE_CEG_PROGRESS_KEY, JSON.stringify(cegProgress));
+  }, [cegProgress]);
+
+  useEffect(() => {
     localStorage.setItem(STORAGE_COURSES_KEY, JSON.stringify(customCourses));
   }, [customCourses]);
 
   useEffect(() => {
     localStorage.setItem(STORAGE_SIDEBAR_KEY, String(sidebarOpen));
   }, [sidebarOpen]);
+
+  const [plannerState, setPlannerState] = useState<StudyPlannerState>(() =>
+    loadStudyPlannerState(),
+  );
+
+  const handleUpdatePlannerState = (next: StudyPlannerState) => {
+    setPlannerState(next);
+    saveStudyPlannerState(next);
+    void syncPlannerReminders(next);
+  };
+
+  useEffect(() => {
+    void syncPlannerReminders(plannerState);
+    // Sync scheduled reminders on mount; subsequent updates call syncPlannerReminders via handleUpdatePlannerState.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const mainScrollRef = useRef<HTMLElement | null>(null);
+  const scrollPosByKeyRef = useRef<Record<string, number>>({});
+  const visitedScrollKeysRef = useRef<Set<string>>(new Set());
+  const activeScrollKeyRef = useRef<string>('');
 
   useEffect(() => {
     const onBeforeInstall = (e: Event) => {
@@ -242,6 +309,16 @@ function AppContent() {
             setJustBadgeMod(null);
           }
           break;
+        case 'select-ceg-module':
+          if (payload && ALL_CEG_MOD_IDS.includes(payload as CegModuleId)) {
+            setActiveCourseId('ceg-3136');
+            setExamZoneOpen(false);
+            setActiveCegModule(payload as CegModuleId);
+            setJustLostLifeMod(null);
+            setJustResetMod(null);
+            setJustBadgeMod(null);
+          }
+          break;
       }
     });
   }, []);
@@ -262,10 +339,35 @@ function AppContent() {
     setJustBadgeMod(null);
   };
 
-  const handleRecordAttempt = (modId: ModuleId, subjectId: string, correct: boolean) => {
-    const meta = CURRICULUM_MODULES.find((m) => m.id === modId);
+  const handleSelectCegSubject = (modId: CegModuleId, subjectId: string) => {
+    setExamZoneOpen(false);
+    setActiveCegSubjectByModule((prev) => ({ ...prev, [modId]: subjectId }));
+    setJustLostLifeMod(null);
+    setJustResetMod(null);
+    setJustBadgeMod(null);
+  };
+
+  const recordCourseAttempt = <M extends string>(params: {
+    courseId: 'elg-2138' | 'ceg-3136';
+    courseCode: string;
+    modId: M;
+    subjectId: string;
+    correct: boolean;
+    meta:
+      | (typeof CURRICULUM_MODULES)[number]
+      | (typeof CEG_CURRICULUM_MODULES)[number]
+      | undefined;
+    curProgress: Record<M, AppProgress[ModuleId]>;
+    setMap: React.Dispatch<React.SetStateAction<Record<M, AppProgress[ModuleId]>>>;
+    checkCompleted: (
+      m: (typeof CURRICULUM_MODULES)[number] | (typeof CEG_CURRICULUM_MODULES)[number],
+      p: AppProgress[ModuleId],
+    ) => { allCompleted: boolean };
+    getNext: (mod: M, sub: string) => SectionModalNextRef | null;
+  }) => {
+    const { courseId, courseCode, modId, subjectId, correct, meta, curProgress, setMap, checkCompleted, getNext } = params;
     const subjMeta = meta?.subjects.find((s) => s.id === subjectId);
-    const cur = progress[modId];
+    const cur = curProgress[modId];
     const nextSubStreaks = { ...(cur.subStreaks ?? {}) };
     const nextSubBest = { ...(cur.subBestStreaks ?? {}) };
     const nextSubLives = { ...(cur.subLives ?? {}) };
@@ -277,7 +379,7 @@ function AppContent() {
       if (nextLives <= 0) {
         nextSubStreaks[subjectId] = 0;
         nextSubLives[subjectId] = MAX_SECTION_LIVES;
-        setProgress((prev) => ({
+        setMap((prev) => ({
           ...prev,
           [modId]: {
             ...prev[modId],
@@ -292,6 +394,7 @@ function AppContent() {
         setJustResetMod(modId);
         setJustBadgeMod(null);
         setOutOfLivesModal({
+          courseId,
           modId,
           subjectId,
           sectionTitle: subjMeta?.label ?? subjectId,
@@ -300,7 +403,7 @@ function AppContent() {
       }
 
       nextSubLives[subjectId] = nextLives;
-      setProgress((prev) => ({
+      setMap((prev) => ({
         ...prev,
         [modId]: {
           ...prev[modId],
@@ -338,12 +441,12 @@ function AppContent() {
       subLives: nextSubLives,
     };
 
-    const completion = meta ? getModuleSubjectCompletion(meta, updatedModuleProgress) : null;
+    const completion = meta ? checkCompleted(meta, updatedModuleProgress) : null;
     const maxSubStreak = Math.max(0, ...Object.values(nextSubStreaks));
     const allReadyForSeal = Boolean(completion?.allCompleted) && maxSubStreak >= 6;
     const earnedBadgeNow = !cur.badgeEarned && allReadyForSeal;
 
-    setProgress((prev) => ({
+    setMap((prev) => ({
       ...prev,
       [modId]: {
         ...updatedModuleProgress,
@@ -357,23 +460,60 @@ function AppContent() {
 
     if (justCompletedSection && meta) {
       setSectionCompleteModal({
+        courseId,
+        courseCode,
         modId,
         subjectId,
         sectionTitle: subjMeta?.label ?? subjectId,
         moduleNumber: meta.number,
         badgeEarned: Boolean(cur.badgeEarned) || allReadyForSeal,
         badgeName: meta.badgeName,
-        nextSection: getNextSection(modId, subjectId),
+        nextSection: getNext(modId, subjectId),
       });
     }
   };
+
+  const handleRecordAttempt = (modId: ModuleId, subjectId: string, correct: boolean) =>
+    recordCourseAttempt({
+      courseId: 'elg-2138',
+      courseCode: 'ELG 2138',
+      modId,
+      subjectId,
+      correct,
+      meta: CURRICULUM_MODULES.find((m) => m.id === modId),
+      curProgress: progress,
+      setMap: setProgress,
+      checkCompleted: (m, p) => getModuleSubjectCompletion(m as (typeof CURRICULUM_MODULES)[number], p),
+      getNext: (m, s) => getNextSection(m, s),
+    });
+
+  const handleRecordCegAttempt = (modId: CegModuleId, subjectId: string, correct: boolean) =>
+    recordCourseAttempt({
+      courseId: 'ceg-3136',
+      courseCode: 'CEG 3136',
+      modId,
+      subjectId,
+      correct,
+      meta: CEG_CURRICULUM_MODULES.find((m) => m.id === modId),
+      curProgress: cegProgress,
+      setMap: setCegProgress,
+      checkCompleted: (m, p) =>
+        getCegModuleSubjectCompletion(m as (typeof CEG_CURRICULUM_MODULES)[number], p),
+      getNext: (m, s) => getNextCegSection(m, s),
+    });
 
   const activeMeta =
     activeCourse?.engine === 'circuit-theory-1'
       ? CURRICULUM_MODULES.find((m) => m.id === activeModule) ?? CURRICULUM_MODULES[0]
       : null;
 
+  const activeCegMeta =
+    activeCourse?.engine === 'comp-arch-2'
+      ? CEG_CURRICULUM_MODULES.find((m) => m.id === activeCegModule) ?? CEG_CURRICULUM_MODULES[0]
+      : null;
+
   const isCircuitCourse = activeCourse?.engine === 'circuit-theory-1' && Boolean(activeMeta);
+  const isCegCourse = activeCourse?.engine === 'comp-arch-2' && Boolean(activeCegMeta);
   const currentModProgress = progress[activeModule];
   const currentSubjectId =
     activeSubjectByModule[activeModule] ?? activeMeta?.subjects[0]?.id ?? '';
@@ -381,6 +521,15 @@ function AppContent() {
     activeMeta?.subjects.find((s) => s.id === currentSubjectId) ?? activeMeta?.subjects[0];
   const currentSubStreak = getSubjectStreak(currentModProgress, currentSubjectId);
   const currentSubLives = getSubjectLives(currentModProgress, currentSubjectId);
+
+  const currentCegModProgress = cegProgress[activeCegModule];
+  const currentCegSubjectId =
+    activeCegSubjectByModule[activeCegModule] ?? activeCegMeta?.subjects[0]?.id ?? '';
+  const currentCegSubjectMeta =
+    activeCegMeta?.subjects.find((s) => s.id === currentCegSubjectId) ?? activeCegMeta?.subjects[0];
+  const currentCegSubStreak = getSubjectStreak(currentCegModProgress, currentCegSubjectId);
+  const currentCegSubLives = getSubjectLives(currentCegModProgress, currentCegSubjectId);
+
   const currentViewMode: 'lesson' | 'practice' = studyViewMode;
 
   const handleSetSectionView = (view: 'lesson' | 'practice') => {
@@ -417,18 +566,33 @@ function AppContent() {
   };
 
   const handleResetCurrentSection = () => {
-    setProgress((prev) => {
-      const cur = prev[activeModule];
-      return {
-        ...prev,
-        [activeModule]: {
-          ...cur,
-          streak: 0,
-          subStreaks: { ...(cur.subStreaks ?? {}), [currentSubjectId]: 0 },
-          subLives: { ...(cur.subLives ?? {}), [currentSubjectId]: MAX_SECTION_LIVES },
-        },
-      };
-    });
+    if (isCegCourse) {
+      setCegProgress((prev) => {
+        const cur = prev[activeCegModule];
+        return {
+          ...prev,
+          [activeCegModule]: {
+            ...cur,
+            streak: 0,
+            subStreaks: { ...(cur.subStreaks ?? {}), [currentCegSubjectId]: 0 },
+            subLives: { ...(cur.subLives ?? {}), [currentCegSubjectId]: MAX_SECTION_LIVES },
+          },
+        };
+      });
+    } else {
+      setProgress((prev) => {
+        const cur = prev[activeModule];
+        return {
+          ...prev,
+          [activeModule]: {
+            ...cur,
+            streak: 0,
+            subStreaks: { ...(cur.subStreaks ?? {}), [currentSubjectId]: 0 },
+            subLives: { ...(cur.subLives ?? {}), [currentSubjectId]: MAX_SECTION_LIVES },
+          },
+        };
+      });
+    }
     setJustLostLifeMod(null);
     setJustResetMod(null);
     setJustBadgeMod(null);
@@ -454,8 +618,42 @@ function AppContent() {
     };
   };
 
+  const isOnCourseHub = activeCourseId === 'hub' && !examZoneOpen;
+  const showToolsDock = !isOnCourseHub;
+  const effectiveScratchPadOpen = showToolsDock && scratchPadOpen;
+
+  const activeScrollKey = examZoneOpen
+    ? isCegCourse
+      ? 'ceg-exam-zone'
+      : 'exam-zone'
+    : activeCourseId === 'hub'
+      ? 'course-hub'
+      : activeCourse?.engine === 'custom-syllabus'
+        ? `custom:${activeCourseId}`
+        : isCegCourse
+          ? `ceg:${activeCegModule}:${currentCegSubjectId}:${currentViewMode}`
+          : `elg:${activeModule}:${currentSubjectId}:${currentViewMode}`;
+
+  useLayoutEffect(() => {
+    const el = mainScrollRef.current;
+    activeScrollKeyRef.current = activeScrollKey;
+    if (!el) return;
+
+    const hasVisited = visitedScrollKeysRef.current.has(activeScrollKey);
+    const targetTop = hasVisited ? scrollPosByKeyRef.current[activeScrollKey] ?? 0 : 0;
+    visitedScrollKeysRef.current.add(activeScrollKey);
+
+    el.scrollTop = targetTop;
+    const rafId = window.requestAnimationFrame(() => {
+      if (mainScrollRef.current && activeScrollKeyRef.current === activeScrollKey) {
+        mainScrollRef.current.scrollTop = targetTop;
+      }
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [activeScrollKey]);
+
   const splitFlexClass =
-    !scratchPadOpen || scratchPadDock === 'float'
+    !effectiveScratchPadOpen || scratchPadDock === 'float'
       ? 'flex-row'
       : scratchPadDock === 'right'
         ? 'flex-row'
@@ -486,9 +684,19 @@ function AppContent() {
           setJustResetMod(null);
           setJustBadgeMod(null);
         }}
+        activeCegModule={activeCegModule}
+        onSelectCegModule={(id) => {
+          setActiveCourseId('ceg-3136');
+          setExamZoneOpen(false);
+          setActiveCegModule(id);
+          setJustLostLifeMod(null);
+          setJustResetMod(null);
+          setJustBadgeMod(null);
+        }}
         examZoneOpen={examZoneOpen}
         onOpenExamZone={() => setExamZoneOpen(true)}
         progress={progress}
+        cegProgress={cegProgress}
         desktopOpen={sidebarOpen}
         onToggleDesktop={() => setSidebarOpen((o) => !o)}
         mobileOpen={mobileMenuOpen}
@@ -526,6 +734,26 @@ function AppContent() {
                 <PanelLeft className="w-4 h-4" />
               </button>
 
+              {(activeCourseId !== 'hub' || examZoneOpen) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveCourseId('hub');
+                    setExamZoneOpen(false);
+                  }}
+                  style={{
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-primary)',
+                  }}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 skewl-tactile-btn skewl-surface-soft text-xs font-bold shrink-0"
+                  aria-label="Go to All Courses Home"
+                  title="Home · All Courses"
+                >
+                  <Home className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                  <span className="hidden sm:inline">Home</span>
+                </button>
+              )}
+
               {examZoneOpen ? (
                 <div className="min-w-0 flex items-center gap-2">
                   <span
@@ -537,7 +765,9 @@ function AppContent() {
                     className="px-2 py-0.5 rounded-[5px] border text-[10px] font-mono-eng font-bold uppercase tracking-wider shrink-0"
                   >
                     <span className="sm:hidden">EXAMS</span>
-                    <span className="hidden sm:inline">ELG 2138 · Assessments</span>
+                    <span className="hidden sm:inline">
+                      {isCegCourse ? 'CEG 3136 · Assessments' : 'ELG 2138 · Assessments'}
+                    </span>
                   </span>
                   <h1 className="text-sm sm:text-base font-display-ghibli font-bold truncate">
                     Exam Zone Simulator
@@ -561,6 +791,24 @@ function AppContent() {
                     {currentSubjectMeta ? ` · ${currentSubjectMeta.label}` : ''}
                   </h1>
                 </div>
+              ) : isCegCourse && activeCegMeta ? (
+                <div className="min-w-0 flex items-center gap-2">
+                  <span
+                    style={{
+                      backgroundColor: 'var(--bg-surface-soft)',
+                      borderColor: 'var(--accent-gold)',
+                      color: 'var(--accent-gold)',
+                    }}
+                    className="px-2 py-0.5 rounded-[5px] border text-[10px] font-mono-eng font-bold uppercase tracking-wider shrink-0"
+                  >
+                    <span className="sm:hidden">Q{activeCegMeta.number}</span>
+                    <span className="hidden sm:inline">CEG 3136 · Quest {activeCegMeta.number}</span>
+                  </span>
+                  <h1 className="text-sm sm:text-base font-display-ghibli font-bold truncate">
+                    {activeCegMeta.shortTitle}
+                    {currentCegSubjectMeta ? ` · ${currentCegSubjectMeta.label}` : ''}
+                  </h1>
+                </div>
               ) : activeCourse ? (
                 <h1 className="text-sm sm:text-base font-display-ghibli font-bold truncate">
                   {activeCourse.code} · {activeCourse.title}
@@ -572,7 +820,7 @@ function AppContent() {
               )}
             </div>
 
-            {!examZoneOpen && isCircuitCourse && activeMeta && (
+            {!examZoneOpen && ((isCircuitCourse && activeMeta) || (isCegCourse && activeCegMeta)) && (
               <div className="inline-flex items-center gap-1 p-0.5 rounded-lg skewl-plaque shrink-0">
                 <button
                   type="button"
@@ -602,19 +850,53 @@ function AppContent() {
             )}
           </header>
 
-          <main className="@container flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden p-3 sm:p-5 lg:p-6">
+          <main
+            ref={mainScrollRef}
+            onScroll={(e) => {
+              if (activeScrollKeyRef.current) {
+                scrollPosByKeyRef.current[activeScrollKeyRef.current] = e.currentTarget.scrollTop;
+              }
+            }}
+            className="@container flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden p-3 sm:p-5 lg:p-6"
+          >
             <div className="max-w-[1440px] w-full mx-auto space-y-4 pb-20">
               {examZoneOpen ? (
-                <ExamZoneView onExit={() => setExamZoneOpen(false)} />
+                isCegCourse ? (
+                  <CegExamZoneView onExit={() => setExamZoneOpen(false)} />
+                ) : (
+                  <ExamZoneView onExit={() => setExamZoneOpen(false)} />
+                )
               ) : (
                 <>
                   {activeCourseId === 'hub' && (
                     <CourseHub
                       courses={allCourses}
                       circuitProgress={progress}
+                      cegProgress={cegProgress}
+                      plannerState={plannerState}
+                      onChangePlannerState={handleUpdatePlannerState}
                       onOpenCourse={(id) => {
                         setExamZoneOpen(false);
                         setActiveCourseId(id);
+                      }}
+                      onOpenModule={(courseId, modId, subjectId) => {
+                        setExamZoneOpen(false);
+                        setActiveCourseId(courseId);
+                        if (courseId === 'ceg-3136') {
+                          if (modId && ALL_CEG_MOD_IDS.includes(modId as CegModuleId)) {
+                            const cm = modId as CegModuleId;
+                            setActiveCegModule(cm);
+                            if (subjectId) {
+                              setActiveCegSubjectByModule((prev) => ({ ...prev, [cm]: subjectId }));
+                            }
+                          }
+                        } else if (modId) {
+                          const em = modId as ModuleId;
+                          setActiveModule(em);
+                          if (subjectId) {
+                            setActiveSubjectByModule((prev) => ({ ...prev, [em]: subjectId }));
+                          }
+                        }
                       }}
                       onAddCourse={handleAddCourse}
                       onDeleteCustomCourse={handleDeleteCustomCourse}
@@ -667,63 +949,108 @@ function AppContent() {
                       )}
                     </>
                   )}
+
+                  {activeCourse?.engine === 'comp-arch-2' && activeCegMeta && (
+                    <>
+                      <StreakTierBanner
+                        meta={activeCegMeta}
+                        progress={currentCegModProgress}
+                        activeSubjectId={currentCegSubjectId}
+                        onSelectSubject={(sId) => handleSelectCegSubject(activeCegModule, sId)}
+                        lives={currentCegSubLives}
+                        maxLives={MAX_SECTION_LIVES}
+                        useEngText={false}
+                        justLostLife={justLostLifeMod === activeCegModule}
+                        justReset={justResetMod === activeCegModule}
+                        justUnlockedBadge={justBadgeMod === activeCegModule}
+                      />
+
+                      {currentViewMode === 'lesson' ? (
+                        <CegSectionLessonView
+                          moduleId={activeCegModule}
+                          moduleNumber={activeCegMeta.number}
+                          subjectId={currentCegSubjectId}
+                          subjectLabel={currentCegSubjectMeta?.label ?? currentCegSubjectId}
+                          streak={currentCegSubStreak}
+                          onStartPractice={() => handleSetSectionView('practice')}
+                        />
+                      ) : (
+                        <CegPracticeView
+                          moduleId={activeCegModule}
+                          subjectId={currentCegSubjectId}
+                          tier={getDifficultyTier(currentCegSubStreak)}
+                          drillTrigger={drillTrigger}
+                          onRecordAttempt={(sId, ok) =>
+                            handleRecordCegAttempt(activeCegModule, sId, ok)
+                          }
+                          onNextQuestion={handleNextQuestion}
+                        />
+                      )}
+                    </>
+                  )}
                 </>
               )}
             </div>
           </main>
 
-          {/* Bottom-Right Floating Tool Dock: Calculator beside Scratch Pad */}
-          <div className="absolute bottom-4 right-4 z-30 flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setCalculatorOpen((o) => !o)}
-              style={
-                calculatorOpen
-                  ? {
-                      borderColor: 'var(--accent-gold)',
-                      backgroundColor: 'var(--bg-surface-soft)',
-                      color: 'var(--accent-gold)',
-                    }
-                  : { borderColor: 'var(--accent-gold)', color: 'var(--accent-gold)' }
-              }
-              className="inline-flex items-center gap-1.5 px-3 py-2 skewl-tactile-btn skewl-surface text-xs font-bold shadow-lg"
-              title="Open built-in engineering calculator & linear solver"
-            >
-              <Calculator className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Calculator</span>
-            </button>
+          {/* Bottom-Right Floating Tool Dock: Calculator beside Scratch Pad (hidden on Course Hub) */}
+          {showToolsDock && (
+            <div className="absolute bottom-4 right-4 z-30 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setCalculatorOpen((o) => !o)}
+                style={
+                  calculatorOpen
+                    ? {
+                        borderColor: 'var(--accent-gold)',
+                        backgroundColor: 'var(--bg-surface-soft)',
+                        color: 'var(--accent-gold)',
+                      }
+                    : { borderColor: 'var(--accent-gold)', color: 'var(--accent-gold)' }
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-2 skewl-tactile-btn skewl-surface text-xs font-bold shadow-lg"
+                title="Open built-in engineering calculator & linear solver"
+              >
+                <Calculator className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Calculator</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setScratchPadOpen((o) => !o)}
-              style={
-                scratchPadOpen
-                  ? {
-                      borderColor: 'var(--accent)',
-                      backgroundColor: 'var(--bg-surface-soft)',
-                      color: 'var(--accent)',
-                    }
-                  : { borderColor: 'var(--accent-gold)', color: 'var(--accent-gold)' }
-              }
-              className="inline-flex items-center gap-1.5 px-3 py-2 skewl-tactile-btn skewl-surface text-xs font-bold shadow-lg"
-              title="Open pen & stylus scratch pad"
-            >
-              <PenTool className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Scratch Pad</span>
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={() => setScratchPadOpen((o) => !o)}
+                style={
+                  scratchPadOpen
+                    ? {
+                        borderColor: 'var(--accent)',
+                        backgroundColor: 'var(--bg-surface-soft)',
+                        color: 'var(--accent)',
+                      }
+                    : { borderColor: 'var(--accent-gold)', color: 'var(--accent-gold)' }
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-2 skewl-tactile-btn skewl-surface text-xs font-bold shadow-lg"
+                title="Open pen & stylus scratch pad"
+              >
+                <PenTool className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Scratch Pad</span>
+              </button>
+            </div>
+          )}
         </div>
 
         <ScratchPad
-          open={scratchPadOpen}
+          open={effectiveScratchPadOpen}
           onClose={() => setScratchPadOpen(false)}
           appThemeMode={activeThemeMeta.mode}
+          courseMode={isCegCourse ? 'code-trace' : 'circuit'}
           contextLabel={
-            activeMeta
-              ? `${activeMeta.shortTitle} · Tier ${getDifficultyTier(currentSubStreak)}`
-              : undefined
+            isCegCourse && activeCegMeta
+              ? `${activeCegMeta.shortTitle} · Tier ${getDifficultyTier(currentCegSubStreak)}`
+              : activeMeta
+                ? `${activeMeta.shortTitle} · Tier ${getDifficultyTier(currentSubStreak)}`
+                : undefined
           }
-          activeNetlist={activeNetlist}
+          activeNetlist={isCegCourse ? null : activeNetlist}
+          activeCode={isCegCourse ? activeCode : null}
           dockMode={scratchPadDock}
           onChangeDockMode={setScratchPadDock}
           dockSizePct={scratchPadSizePct}
@@ -743,9 +1070,17 @@ function AppContent() {
         />
       </div>
 
-      <EngineeringCalculator open={calculatorOpen} onClose={() => setCalculatorOpen(false)} />
+      <EngineeringCalculator
+        open={showToolsDock && calculatorOpen}
+        onClose={() => setCalculatorOpen(false)}
+        defaultTab={isCegCourse ? 'programmer' : 'scientific'}
+      />
 
-      <FormulaDrawer open={formulasOpen} onClose={() => setFormulasOpen(false)} />
+      <FormulaDrawer
+        open={formulasOpen}
+        onClose={() => setFormulasOpen(false)}
+        courseEngine={activeCourse?.engine}
+      />
 
       <SettingsModal
         open={settingsOpen}
@@ -788,10 +1123,17 @@ function AppContent() {
         onOpenTabletSync={() => setTabletSyncOpen(true)}
         progress={progress}
         activeModule={activeModule}
-        activeSubjectId={currentSubjectId}
+        activeSubjectId={isCegCourse ? currentCegSubjectId : currentSubjectId}
+        activeCourseEngine={activeCourse?.engine}
+        cegProgress={cegProgress}
+        activeCegModule={activeCegModule}
         onResetCurrentSection={handleResetCurrentSection}
         onResetAllProgress={() => {
-          setProgress(INITIAL_PROGRESS);
+          if (isCegCourse) {
+            setCegProgress(INITIAL_CEG_PROGRESS);
+          } else {
+            setProgress(INITIAL_PROGRESS);
+          }
           setStudyViewMode('practice');
           setJustLostLifeMod(null);
           setJustResetMod(null);
@@ -806,15 +1148,28 @@ function AppContent() {
         moduleNumber={sectionCompleteModal?.moduleNumber ?? 1}
         badgeEarned={Boolean(sectionCompleteModal?.badgeEarned)}
         badgeName={sectionCompleteModal?.badgeName ?? ''}
+        courseCode={sectionCompleteModal?.courseCode}
         nextSection={sectionCompleteModal?.nextSection ?? null}
         onGoToNextSection={(next) => {
-          setActiveCourseId('elg-2138');
-          setExamZoneOpen(false);
-          setActiveModule(next.moduleId);
-          setActiveSubjectByModule((prev) => ({
-            ...prev,
-            [next.moduleId]: next.subject.id,
-          }));
+          if (sectionCompleteModal?.courseId === 'ceg-3136') {
+            const nextCegMod = next.moduleId as CegModuleId;
+            setActiveCourseId('ceg-3136');
+            setExamZoneOpen(false);
+            setActiveCegModule(nextCegMod);
+            setActiveCegSubjectByModule((prev) => ({
+              ...prev,
+              [nextCegMod]: next.subject.id,
+            }));
+          } else {
+            const nextElgMod = next.moduleId as ModuleId;
+            setActiveCourseId('elg-2138');
+            setExamZoneOpen(false);
+            setActiveModule(nextElgMod);
+            setActiveSubjectByModule((prev) => ({
+              ...prev,
+              [nextElgMod]: next.subject.id,
+            }));
+          }
           setStudyViewMode('practice');
           setJustLostLifeMod(null);
           setJustResetMod(null);
@@ -854,9 +1209,11 @@ function AppContent() {
 
 export function App() {
   return (
-    <ActiveCircuitProvider>
-      <AppContent />
-    </ActiveCircuitProvider>
+    <ActiveCodeProvider>
+      <ActiveCircuitProvider>
+        <AppContent />
+      </ActiveCircuitProvider>
+    </ActiveCodeProvider>
   );
 }
 

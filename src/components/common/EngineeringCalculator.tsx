@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Binary,
   Calculator,
   Check,
+  Copy,
   Delete,
   Grid3X3,
   GripHorizontal,
@@ -22,10 +24,12 @@ import {
   type ComplexDisplayMode,
   type LinearSolutionEntry,
 } from '../../engine/calculatorEngine';
+import { EngText } from './EngText';
 
 interface EngineeringCalculatorProps {
   open: boolean;
   onClose: () => void;
+  defaultTab?: 'scientific' | 'programmer';
 }
 
 const CALC_STORAGE_KEY = 'skewl_calc_state_v1';
@@ -35,7 +39,7 @@ interface HistoryItem {
   res: CalcEvalResult;
 }
 
-type CalcTab = 'scientific' | 'solver';
+type CalcTab = 'scientific' | 'solver' | 'programmer';
 type SolverMode = 'equations' | 'matrix';
 type VarPreset = 'v' | 'i' | 'xy';
 
@@ -77,9 +81,20 @@ function setNativeInputValue(input: HTMLInputElement, value: string): void {
   input.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
-export const EngineeringCalculator: React.FC<EngineeringCalculatorProps> = ({ open, onClose }) => {
+export const EngineeringCalculator: React.FC<EngineeringCalculatorProps> = ({
+  open,
+  onClose,
+  defaultTab = 'scientific',
+}) => {
   const initial = useMemo(() => loadSavedCalcPrefs(), []);
-  const [tab, setTab] = useState<CalcTab>('scientific');
+  const [tab, setTab] = useState<CalcTab>(defaultTab);
+  const [progWidth, setProgWidth] = useState<8 | 16 | 32>(32);
+  const [progVal, setProgVal] = useState<number>(0);
+  const [progBText, setProgBText] = useState<string>('0x0F');
+  const [progCopied, setProgCopied] = useState<string | null>(null);
+  useEffect(() => {
+    setTab(defaultTab);
+  }, [defaultTab]);
   const [angleMode, setAngleMode] = useState<AngleMode>(initial.angleMode);
   const [complexMode, setComplexMode] = useState<ComplexDisplayMode>(initial.complexMode);
   const [memory, setMemory] = useState<CalcMemoryState>(initial.memory);
@@ -469,6 +484,16 @@ export const EngineeringCalculator: React.FC<EngineeringCalculatorProps> = ({ op
             <Grid3X3 className="w-3 h-3" />
             <span>Eq Solver</span>
           </button>
+          <button
+            type="button"
+            onClick={() => setTab('programmer')}
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded font-bold ${
+              tab === 'programmer' ? 'skewl-accent-bg text-white' : 'opacity-75'
+            }`}
+          >
+            <Binary className="w-3 h-3" />
+            <span>Prog</span>
+          </button>
         </div>
 
         <button
@@ -809,7 +834,7 @@ export const EngineeringCalculator: React.FC<EngineeringCalculatorProps> = ({ op
               </div>
             )}
           </>
-        ) : (
+        ) : tab === 'solver' ? (
           /* Tab 2: Multi-Variable Linear System Solver (Equations or Ax=b Matrix) */
           <div className="space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -936,7 +961,7 @@ export const EngineeringCalculator: React.FC<EngineeringCalculatorProps> = ({ op
                   >
                     {varNamesPreview.map((vn) => (
                       <div key={vn} className="text-center font-bold opacity-75">
-                        {vn}
+                        <EngText text={vn} />
                       </div>
                     ))}
                     <div />
@@ -1026,7 +1051,9 @@ export const EngineeringCalculator: React.FC<EngineeringCalculatorProps> = ({ op
                               onClick={() => armScalarValue(mainVal, sol.varName)}
                               className="flex-1 flex items-center justify-between gap-2 text-left font-mono-eng text-xs font-bold"
                             >
-                              <span>{sol.varName} =</span>
+                              <span>
+                                <EngText text={sol.varName} /> =
+                              </span>
                               <span style={{ color: 'var(--accent-gold)' }}>{sol.display}</span>
                             </button>
                             {sol.isComplex && (
@@ -1056,7 +1083,211 @@ export const EngineeringCalculator: React.FC<EngineeringCalculatorProps> = ({ op
               </div>
             )}
           </div>
-        )}
+        ) : null}
+
+        {tab === 'programmer' && (() => {
+          const widthMask = progWidth === 8 ? 0xff : progWidth === 16 ? 0xffff : 0xffffffff;
+          const masked = (progVal >>> 0) & widthMask;
+          const uVal = masked >>> 0;
+          const signBit = progWidth === 32 ? 0x80000000 : 1 << (progWidth - 1);
+          const sVal =
+            progWidth === 32
+              ? masked | 0
+              : (masked & signBit) !== 0
+                ? masked - (1 << progWidth)
+                : masked;
+          const hexDigits = progWidth / 4;
+          const hexStr = `0x${uVal.toString(16).toUpperCase().padStart(hexDigits, '0')}`;
+          const binRaw = uVal.toString(2).padStart(progWidth, '0');
+          const binGrouped = binRaw.match(/.{1,4}/g)?.join(' ') ?? binRaw;
+          const parseProgInput = (raw: string): number | null => {
+            const s = raw.trim().replace(/[_\s]/g, '');
+            if (!s) return 0;
+            if (/^-?0x[0-9a-f]+$/i.test(s)) return parseInt(s, 16) >>> 0;
+            if (/^0b[01]+$/i.test(s)) return parseInt(s.slice(2), 2) >>> 0;
+            if (/^-?\d+$/.test(s)) return Number(s) >>> 0;
+            if (/^[0-9a-f]+$/i.test(s) && /[a-f]/i.test(s)) return parseInt(s, 16) >>> 0;
+            return null;
+          };
+          const bVal = (parseProgInput(progBText) ?? 0) & widthMask;
+          const applyVal = (next: number) => {
+            const out = (next >>> 0) & widthMask;
+            setProgVal(out);
+            armScalarValue(out >>> 0, 'Prog');
+          };
+          const copyText = (lbl: string, text: string) => {
+            navigator.clipboard?.writeText(text).catch(() => {});
+            setProgCopied(lbl);
+            setTimeout(() => setProgCopied(null), 1200);
+          };
+          return (
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-0.5 skewl-plaque p-0.5 text-[10px] font-mono font-bold">
+                  {([8, 16, 32] as const).map((w) => (
+                    <button
+                      key={w}
+                      type="button"
+                      onClick={() => {
+                        setProgWidth(w);
+                        const wMask = w === 8 ? 0xff : w === 16 ? 0xffff : 0xffffffff;
+                        setProgVal((v) => (v >>> 0) & wMask);
+                      }}
+                      className={`px-2 py-0.5 rounded ${
+                        progWidth === w ? 'skewl-accent-bg text-white' : 'opacity-75'
+                      }`}
+                    >
+                      {w}-bit
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => applyVal(0)}
+                  className="px-2 py-0.5 skewl-tactile-btn skewl-surface-soft text-[10px] font-bold"
+                >
+                  Clear (0)
+                </button>
+              </div>
+
+              <div className="skewl-plaque p-2 space-y-1.5 text-[11px] font-mono">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="opacity-70 font-bold w-10">HEX</span>
+                  <input
+                    type="text"
+                    value={hexStr}
+                    onChange={(e) => {
+                      const clean = e.target.value.replace(/^0x/i, '').replace(/[^0-9a-f]/gi, '');
+                      applyVal(clean ? parseInt(clean, 16) : 0);
+                    }}
+                    className="flex-1 px-1.5 py-0.5 rounded border skewl-surface font-bold"
+                    style={{ borderColor: 'var(--border-subtle)' }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => copyText('HEX', hexStr)}
+                    className="px-1.5 py-0.5 skewl-tactile-btn skewl-surface-soft text-[10px]"
+                    title="Copy hex"
+                  >
+                    {progCopied === 'HEX' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <div>
+                    <div className="text-[9px] opacity-65 uppercase">Unsigned DEC</div>
+                    <input
+                      type="text"
+                      value={String(uVal >>> 0)}
+                      onChange={(e) => {
+                        const n = Number(e.target.value.trim());
+                        if (Number.isFinite(n)) applyVal(Math.trunc(n));
+                      }}
+                      className="w-full px-1.5 py-0.5 rounded border skewl-surface font-bold"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    />
+                  </div>
+                  <div>
+                    <div className="text-[9px] opacity-65 uppercase">Signed (2&apos;s comp)</div>
+                    <input
+                      type="text"
+                      value={String(sVal)}
+                      onChange={(e) => {
+                        const n = Number(e.target.value.trim());
+                        if (Number.isFinite(n)) applyVal(Math.trunc(n));
+                      }}
+                      className="w-full px-1.5 py-0.5 rounded border skewl-surface font-bold"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 text-[10px]">
+                  <span className="opacity-70 font-bold">OCT</span>
+                  <span className="font-bold">0{uVal.toString(8)}</span>
+                  <div className="flex gap-1">
+                    <button
+                      type="button"
+                      onClick={() => armScalarValue(uVal >>> 0, 'U-Dec')}
+                      className="px-1.5 py-0.5 rounded border skewl-surface-soft font-bold"
+                      title="Arm unsigned value for Tap-to-Fill"
+                    >
+                      Arm {uVal >>> 0}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => armScalarValue(sVal, 'S-Dec')}
+                      className="px-1.5 py-0.5 rounded border skewl-surface-soft font-bold"
+                      title="Arm signed value for Tap-to-Fill"
+                    >
+                      Arm {sVal}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="skewl-surface-soft rounded-lg border p-2 space-y-1.5" style={{ borderColor: 'var(--border-subtle)' }}>
+                <div className="flex items-center justify-between text-[10px] font-mono">
+                  <span className="opacity-70 font-bold">BIN (click bit to toggle)</span>
+                  <button
+                    type="button"
+                    onClick={() => copyText('BIN', `0b${binRaw}`)}
+                    className="px-1.5 py-0.5 skewl-tactile-btn skewl-surface text-[10px]"
+                  >
+                    {progCopied === 'BIN' ? 'Copied' : 'Copy 0b'}
+                  </button>
+                </div>
+                <div className="text-[10px] font-mono break-all leading-relaxed opacity-85">
+                  {binGrouped}
+                </div>
+                <div className="grid grid-cols-8 gap-0.5">
+                  {Array.from({ length: progWidth }, (_, idx) => {
+                    const bit = progWidth - 1 - idx;
+                    const set = ((uVal >>> bit) & 1) === 1;
+                    return (
+                      <button
+                        key={bit}
+                        type="button"
+                        onClick={() => applyVal((uVal ^ (1 << bit)) >>> 0)}
+                        className={`py-0.5 rounded border text-[9px] font-mono font-bold ${
+                          set ? 'skewl-accent-bg text-white border-transparent' : 'skewl-surface opacity-75'
+                        }`}
+                        title={`Toggle bit ${bit}`}
+                      >
+                        {bit}:{set ? 1 : 0}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="skewl-plaque p-2 space-y-1.5 text-[10px] font-mono">
+                <div className="flex items-center gap-1.5">
+                  <span className="font-bold opacity-75">Operand B:</span>
+                  <input
+                    type="text"
+                    value={progBText}
+                    onChange={(e) => setProgBText(e.target.value)}
+                    placeholder="0x0F or 3"
+                    className="flex-1 px-1.5 py-0.5 rounded border skewl-surface font-bold"
+                    style={{ borderColor: 'var(--border-subtle)' }}
+                  />
+                  <span className="opacity-65">= 0x{(bVal >>> 0).toString(16).toUpperCase()}</span>
+                </div>
+                <div className="grid grid-cols-4 gap-1">
+                  <button type="button" onClick={() => applyVal(uVal & bVal)} className="py-1 skewl-tactile-btn skewl-surface font-bold">A &amp; B</button>
+                  <button type="button" onClick={() => applyVal(uVal | bVal)} className="py-1 skewl-tactile-btn skewl-surface font-bold">A | B</button>
+                  <button type="button" onClick={() => applyVal(uVal ^ bVal)} className="py-1 skewl-tactile-btn skewl-surface font-bold">A ^ B</button>
+                  <button type="button" onClick={() => applyVal(~uVal)} className="py-1 skewl-tactile-btn skewl-surface font-bold">~A</button>
+                  <button type="button" onClick={() => applyVal(uVal << (bVal & 31))} className="py-1 skewl-tactile-btn skewl-surface font-bold">A &lt;&lt; B</button>
+                  <button type="button" onClick={() => applyVal(uVal >>> (bVal & 31))} className="py-1 skewl-tactile-btn skewl-surface font-bold">LSR &gt;&gt;</button>
+                  <button type="button" onClick={() => applyVal(sVal >> (bVal & 31))} className="py-1 skewl-tactile-btn skewl-surface font-bold">ASR &gt;&gt;</button>
+                  <button type="button" onClick={() => applyVal((-sVal) >>> 0)} className="py-1 skewl-tactile-btn skewl-surface font-bold">2&apos;s (-A)</button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
       </div>
     </div>
   );

@@ -8,7 +8,8 @@ interface DesktopMenuEvent {
     | 'open-tablet'
     | 'toggle-theme'
     | 'set-theme'
-    | 'select-module';
+    | 'select-module'
+    | 'select-ceg-module';
   payload?: string;
 }
 
@@ -28,6 +29,8 @@ interface DesktopAPI {
 }
 
 declare global {
+  const __APP_VERSION__: string;
+
   interface Window {
     desktopAPI?: DesktopAPI;
   }

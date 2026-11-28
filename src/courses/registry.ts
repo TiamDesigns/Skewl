@@ -11,7 +11,7 @@ export interface CourseDefinition {
   subtitle: string;
   description: string;
   accentHex: string;
-  engine: 'circuit-theory-1' | 'custom-syllabus';
+  engine: 'circuit-theory-1' | 'comp-arch-2' | 'custom-syllabus';
   topics?: CustomCourseTopic[];
   notes?: string;
 }
@@ -26,6 +26,16 @@ export const BUILTIN_COURSES: CourseDefinition[] = [
       'Parametric DC/AC MNA solver, Passive Sign Convention rapid trainer, Supernode/Supermesh Lasso, Thévenin Sandbox, Switch Time-Machine, and AC Phasor Lab.',
     accentHex: '#e05a47',
     engine: 'circuit-theory-1',
+  },
+  {
+    id: 'ceg-3136',
+    code: 'CEG 3136',
+    title: 'Computer Architecture II',
+    subtitle: 'Yifeng Zhu 4th Ed. · ARM Cortex-M & Embedded C Studio',
+    description:
+      'Fixed-point Q-format & IEEE 754, C99 bitfield register drivers, ARM Cortex-M T32 ISA & NZCV flags, AAPCS stack frames, disassembly-to-C, NVIC/EXTI ISRs, DMA, SysTick/Timers, ADC & serial buses.',
+    accentHex: '#2563eb',
+    engine: 'comp-arch-2',
   },
 ];
 

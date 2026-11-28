@@ -14,6 +14,11 @@ import {
 } from 'lucide-react';
 import { CURRICULUM_MODULES, getModuleSubjectCompletion } from '../../engine/curriculum';
 import {
+  CEG_CURRICULUM_MODULES,
+  getCegModuleSubjectCompletion,
+} from '../../engine/ceg3136/curriculum';
+import type { CegModuleId, CegProgress } from '../../engine/ceg3136/types';
+import {
   exportPageToPng,
   exportScratchpadToJson,
   parseImportedScratchpadJson,
@@ -25,6 +30,7 @@ import {
   type ScratchScrollDirection,
   type ScratchScrollMode,
   type ScratchpadPreferences,
+  type StylusButtonAction,
   type TrashedScratchpad,
 } from '../../engine/scratchpadStore';
 import { APP_THEMES, type ThemeId } from '../../engine/themes';
@@ -53,6 +59,9 @@ interface SettingsModalProps {
   progress: AppProgress;
   activeModule: ModuleId;
   activeSubjectId: string;
+  activeCourseEngine?: 'circuit-theory-1' | 'comp-arch-2' | 'custom-syllabus';
+  cegProgress?: CegProgress;
+  activeCegModule?: CegModuleId;
   onResetCurrentSection: () => void;
   onResetAllProgress: () => void;
 }
@@ -78,6 +87,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   progress,
   activeModule,
   activeSubjectId,
+  activeCourseEngine = 'circuit-theory-1',
+  cegProgress,
+  activeCegModule = 'arch1',
   onResetCurrentSection,
   onResetAllProgress,
 }) => {
@@ -89,6 +101,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState('');
   const [importError, setImportError] = useState<string | null>(null);
+  const [stylusProbeMsg, setStylusProbeMsg] = useState<string>(
+    'Hover or press any S-Pen / EMR stylus button here to verify detection.',
+  );
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -113,10 +128,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   if (!open) return null;
 
-  const completedQuests = CURRICULUM_MODULES.filter((m) =>
-    getModuleSubjectCompletion(m, progress[m.id]).allCompleted,
-  ).length;
-  const activeMeta = CURRICULUM_MODULES.find((m) => m.id === activeModule);
+  const isCegActive = activeCourseEngine === 'comp-arch-2';
+  const completedQuests = isCegActive
+    ? CEG_CURRICULUM_MODULES.filter((m) =>
+        getCegModuleSubjectCompletion(m, cegProgress?.[m.id]).allCompleted,
+      ).length
+    : CURRICULUM_MODULES.filter((m) =>
+        getModuleSubjectCompletion(m, progress[m.id]).allCompleted,
+      ).length;
+  const activeMeta = isCegActive
+    ? CEG_CURRICULUM_MODULES.find((m) => m.id === activeCegModule)
+    : CURRICULUM_MODULES.find((m) => m.id === activeModule);
   const activeSubject = activeMeta?.subjects.find((s) => s.id === activeSubjectId);
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -425,6 +447,136 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </button>
                       ))}
                     </div>
+                  </div>
+                </div>
+
+                {/* Stylus & EMR Pen Button Customizations */}
+                <div className="skewl-plaque p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="font-bold">EMR / Stylus Button Mapping &amp; Pen Gestures</div>
+                      <div className="text-[11px] opacity-75">
+                        Configure S-Pen / EMR side buttons and smart drawing gestures on tablet &amp; desktop.
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label className="block font-bold text-[11px]">
+                        Primary EMR / S-Pen Button (bit 32 / btn 5)
+                      </label>
+                      <select
+                        value={scratchpadPrefs.emrPrimaryAction}
+                        onChange={(e) =>
+                          onUpdateScratchpadPrefs({
+                            ...scratchpadPrefs,
+                            emrPrimaryAction: e.target.value as StylusButtonAction,
+                          })
+                        }
+                        className="w-full px-2.5 py-1.5 rounded-lg border-[1.5px] skewl-surface text-xs font-semibold"
+                        style={{ borderColor: 'var(--border-color)' }}
+                      >
+                        <option value="hold-eraser">Hold to Erase (Instant Release to Pen)</option>
+                        <option value="toggle-eraser">Tap to Toggle Eraser / Pen</option>
+                        <option value="undo">Undo Last Action</option>
+                        <option value="redo">Redo Action</option>
+                        <option value="switch-wire">Switch to Wire Tool</option>
+                        <option value="switch-select">Switch to Move / Select</option>
+                        <option value="none">Disabled</option>
+                      </select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="block font-bold text-[11px]">
+                        Secondary Barrel Button (bit 2 / btn 2)
+                      </label>
+                      <select
+                        value={scratchpadPrefs.emrSecondaryAction}
+                        onChange={(e) =>
+                          onUpdateScratchpadPrefs({
+                            ...scratchpadPrefs,
+                            emrSecondaryAction: e.target.value as StylusButtonAction,
+                          })
+                        }
+                        className="w-full px-2.5 py-1.5 rounded-lg border-[1.5px] skewl-surface text-xs font-semibold"
+                        style={{ borderColor: 'var(--border-color)' }}
+                      >
+                        <option value="hold-eraser">Hold to Erase (Instant Release to Pen)</option>
+                        <option value="toggle-eraser">Tap to Toggle Eraser / Pen</option>
+                        <option value="undo">Undo Last Action</option>
+                        <option value="redo">Redo Action</option>
+                        <option value="switch-wire">Switch to Wire Tool</option>
+                        <option value="switch-select">Switch to Move / Select</option>
+                        <option value="none">Disabled</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Interactive Stylus Hardware Test Pad */}
+                  <div
+                    onContextMenu={(e) => e.preventDefault()}
+                    onPointerDown={(e) => {
+                      const isPrimary = e.button === 5 || (e.buttons & 32) !== 0;
+                      const isSecondary = e.button === 2 || (e.buttons & 2) !== 0;
+                      const tag = isPrimary
+                        ? `Primary EMR Button (button=${e.button}, buttons=${e.buttons}) -> ${scratchpadPrefs.emrPrimaryAction}`
+                        : isSecondary
+                          ? `Secondary Barrel Button (button=${e.button}, buttons=${e.buttons}) -> ${scratchpadPrefs.emrSecondaryAction}`
+                          : `Tip / Click only (pointerType=${e.pointerType}, button=${e.button}, buttons=${e.buttons})`;
+                      setStylusProbeMsg(tag);
+                    }}
+                    onPointerMove={(e) => {
+                      if (e.pointerType !== 'pen') return;
+                      const isPrimary = (e.buttons & 32) !== 0;
+                      const isSecondary = (e.buttons & 2) !== 0;
+                      if (isPrimary) {
+                        setStylusProbeMsg(
+                          `Hovering with Primary EMR Button held (buttons=${e.buttons}) -> ${scratchpadPrefs.emrPrimaryAction}`,
+                        );
+                      } else if (isSecondary) {
+                        setStylusProbeMsg(
+                          `Hovering with Secondary Barrel Button held (buttons=${e.buttons}) -> ${scratchpadPrefs.emrSecondaryAction}`,
+                        );
+                      }
+                    }}
+                    style={{ borderColor: 'var(--accent-gold)', touchAction: 'none' }}
+                    className="p-2.5 rounded-lg border border-dashed skewl-surface text-[11px] font-mono-eng cursor-crosshair select-none"
+                  >
+                    <div className="text-[10px] uppercase font-bold opacity-70 mb-0.5">
+                      Interactive Stylus Button Test Zone
+                    </div>
+                    <div style={{ color: 'var(--accent-gold)' }}>{stylusProbeMsg}</div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {(
+                      [
+                        ['doubleTapBlankToPen', 'Double-Tap Blank -> Pen'],
+                        ['doubleTapComponentRotate', 'Double-Tap Part -> Rotate 90°'],
+                        ['holdNodeToWire', 'Hold Node -> Draw Wire'],
+                        ['holdToStraightenShapes', 'Hold End of Stroke -> Straighten Shape'],
+                      ] as const
+                    ).map(([key, lbl]) => {
+                      const active = scratchpadPrefs[key];
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() =>
+                            onUpdateScratchpadPrefs({
+                              ...scratchpadPrefs,
+                              [key]: !active,
+                            })
+                          }
+                          className={`px-2.5 py-1 skewl-tactile-btn text-[11px] font-bold ${
+                            active ? 'skewl-accent-bg text-white' : 'skewl-surface opacity-80'
+                          }`}
+                        >
+                          {lbl}: {active ? 'ON' : 'OFF'}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               </section>
@@ -762,7 +914,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   Campaign Summary
                 </div>
                 <div className="text-sm font-display-ghibli font-bold">
-                  {completedQuests}/8 ELG 2138 Quests Completed
+                  {completedQuests}/8 {isCegActive ? 'CEG 3136' : 'ELG 2138'} Quests Completed
                 </div>
                 {activeMeta && activeSubject && (
                   <div className="opacity-80">

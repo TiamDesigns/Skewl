@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { CircuitBranch, CircuitNetlist, CircuitNode, SolvedCircuitState } from '../../engine/types';
 import { formatComplexPolar } from '../../engine/solver';
+import { EngSvgText } from '../common/EngText';
 import { useActiveCircuit } from './ActiveCircuitContext';
 
 interface CircuitSchematicSVGProps {
@@ -992,7 +993,7 @@ export const CircuitSchematicSVG: React.FC<CircuitSchematicSVGProps> = ({
                       textAnchor={voltLabelAnchor}
                       className="fill-rose-600 dark:fill-rose-400 text-[11.5px] font-bold font-mono-eng"
                     >
-                      {branch.voltageLabel}
+                      <EngSvgText text={branch.voltageLabel} />
                     </text>
                   )}
                 </g>
@@ -1017,7 +1018,7 @@ export const CircuitSchematicSVG: React.FC<CircuitSchematicSVGProps> = ({
                       textAnchor={currLabelAnchor}
                       className="fill-sky-600 dark:fill-sky-400 text-[11.5px] font-bold font-mono-eng"
                     >
-                      {branch.currentLabel}
+                      <EngSvgText text={branch.currentLabel} />
                     </text>
                   )}
                 </g>
@@ -1035,7 +1036,7 @@ export const CircuitSchematicSVG: React.FC<CircuitSchematicSVGProps> = ({
                       branch.isUnknown ? 'fill-rose-600 dark:fill-rose-400' : ''
                     }`}
                   >
-                    {branch.label}
+                    <EngSvgText text={branch.label} />
                   </text>
                   {showValLine && (
                     <text
@@ -1047,7 +1048,7 @@ export const CircuitSchematicSVG: React.FC<CircuitSchematicSVGProps> = ({
                         branch.isUnknown ? 'fill-rose-600 dark:fill-rose-400' : ''
                       }`}
                     >
-                      {valStr}
+                      <EngSvgText text={valStr} />
                     </text>
                   )}
                 </g>
@@ -1186,7 +1187,7 @@ export const CircuitSchematicSVG: React.FC<CircuitSchematicSVGProps> = ({
                     style={isSelected ? undefined : { fill: 'var(--text-main)' }}
                     className={`text-[11px] font-bold font-mono-eng ${isSelected ? 'fill-white' : ''}`}
                   >
-                    {node.label}
+                    <EngSvgText text={node.label} />
                   </text>
                 </g>
               )}

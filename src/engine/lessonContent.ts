@@ -666,7 +666,7 @@ export function buildAnimatedSimplification(
 ): AnimatedSimplificationWalkthrough {
   if (modId === 'mod1' && subjectId === 'rates') {
     return {
-      title: 'Animated Rate & Area Walkthrough',
+      title: 'Step-by-Step Rate & Area Walkthrough',
       subtitle: 'Watch q(t), slope i = dq/dt, and accumulated charge/energy evolve step by step',
       frames: [
         {
@@ -778,7 +778,7 @@ export function buildAnimatedSimplification(
       ),
     };
     return {
-      title: 'Animated PSC & Tellegen Power Flow',
+      title: 'Step-by-Step PSC & Tellegen Power Flow',
       subtitle: 'Track reference arrows, node voltages, and ∑p = 0 balance across every element',
       frames: [
         {
@@ -867,7 +867,7 @@ export function buildAnimatedSimplification(
       ],
     };
     return {
-      title: 'Animated Voltmeter Loading Simplification',
+      title: 'Step-by-Step Voltmeter Loading Simplification',
       subtitle: 'See how finite meter resistance R_v = 50 kΩ pulls down the measured divider voltage',
       frames: [
         {
@@ -1010,7 +1010,7 @@ export function buildAnimatedSimplification(
       ],
     };
     return {
-      title: 'Animated Series-Parallel Simplification',
+      title: 'Step-by-Step Series-Parallel Simplification',
       subtitle: 'Watch a 3-resistor divider collapse step by step into a single equivalent loop',
       frames: [
         {
@@ -1075,7 +1075,7 @@ export function buildAnimatedSimplification(
           stepLabel: `${idx + 2}. ${step.title}`,
           badge: `Eq ${idx + 1}`,
           caption: `Canonical equation: ${step.acceptedEquations[0]}`,
-          equationTex: step.hintTex,
+          equationTex: step.canonicalTex ?? step.hintTex,
           netlist: p.netlist,
         })),
         {
@@ -1109,7 +1109,7 @@ export function buildAnimatedSimplification(
     const vo1 = p.partialResponses?.['vs1'] ?? 0;
     const vo2 = p.partialResponses?.['is1'] ?? 0;
     return {
-      title: 'Animated Superposition Decomposition',
+      title: 'Step-by-Step Superposition Decomposition',
       subtitle: 'Deactivate one independent source at a time while keeping dependent sources active',
       frames: [
         {
@@ -1198,7 +1198,7 @@ export function buildAnimatedSimplification(
       portNodes: ['a', '0'],
     };
     return {
-      title: 'Animated Thévenin Simplification',
+      title: 'Step-by-Step Thévenin Simplification',
       subtitle: 'Collapse an entire linear port network into a single V_Th in series with R_Th',
       frames: [
         {
@@ -1236,7 +1236,7 @@ export function buildAnimatedSimplification(
     const kind = subjectId === 'assign7-multi-storage' ? 'assign7-multi-storage' : 'lc-basic';
     const p = generateMod5InitCondProblem(false, 2, kind);
     return {
-      title: 'Animated Switching Transition (0⁻ → 0⁺ → ∞)',
+      title: 'Step-by-Step Switching Transition (0⁻ → 0⁺ → ∞)',
       subtitle: 'Watch capacitors and inductors morph between steady-state models and continuity sources',
       frames: [
         {
@@ -1307,7 +1307,7 @@ export function buildAnimatedSimplification(
 
   if (modId === 'mod7' && subjectId === 'damping') {
     return {
-      title: 'Animated Second-Order Damping Regimes',
+      title: 'Step-by-Step Second-Order Damping Regimes',
       subtitle: 'See how changing equivalent damping α relative to ω₀ reshapes the natural response',
       frames: [
         {
@@ -1353,7 +1353,7 @@ export function buildAnimatedSimplification(
   if (modId === 'mod7') {
     const p = generateMod7RLCSinusoidProblem(false, 2);
     return {
-      title: 'Animated Phasor-Domain Conversion',
+      title: 'Step-by-Step Phasor-Domain Conversion',
       subtitle: 'Transform time-domain sinusoids and reactive L/C elements into algebraic complex impedances',
       frames: [
         {
@@ -1386,7 +1386,7 @@ export function buildAnimatedSimplification(
 
   // mod8
   return {
-    title: 'Animated Power Triangle & PF Correction',
+    title: 'Step-by-Step Power Triangle & PF Correction',
     subtitle: 'Visualize how parallel capacitance cancels lagging reactive power Q_lag to achieve unity PF',
     frames: [
       {
@@ -1459,7 +1459,7 @@ export function generateGuidedLessonExercise(
           prompt: `Given v = ${p.vVal} V and i = ${p.iVal} A, calculate p_abs using your sign formula from Step 1.`,
           unit: 'W',
           expected: p.absorbedPower,
-          hint: `Multiply (${p.vVal}) × (${p.iVal}) with the ${p.arrowEntersPositive ? '+' : '−'} sign.`,
+          hint: 'Apply Passive Sign Convention: p_abs = +v·i if the current arrow enters +, or −v·i if it enters −.',
           explanation: `p_abs = ${p.arrowEntersPositive ? '+' : '−'}(${p.vVal})(${p.iVal}) = ${p.absorbedPower} W.`,
         },
         {
@@ -1511,7 +1511,7 @@ export function generateGuidedLessonExercise(
           prompt: `Compute p_abs for ${b0.label} (remember PSC!).`,
           unit: 'W',
           expected: b0.absorbedP,
-          hint: `Use v = ${b0.v} V and i = ${b0.i} A (${b0.arrowEntersPositive ? 'enters +' : 'enters −'}).`,
+          hint: 'Read the voltage across and current through the branch, then apply p_abs = ±v·i using PSC.',
           explanation: `p_abs(${b0.label}) = ${b0.absorbedP} W.`,
         },
         {
@@ -1556,7 +1556,7 @@ export function generateGuidedLessonExercise(
           prompt: `How much charge Δq passes from t = 0 to t = ${dt} s?`,
           unit: 'mC',
           expected: dq,
-          hint: `Evaluate q(${dt}) − q(0), or multiply constant current × ${dt} s.`,
+          hint: 'Integrate constant current over the time interval: Δq = q(t₂) − q(t₁) = i · Δt.',
           explanation: `Δq = ${slope} mA × ${dt} s = ${dq} mC.`,
         },
         {
@@ -1598,7 +1598,7 @@ export function generateGuidedLessonExercise(
           prompt: 'If the voltmeter drew zero current (R_v = ∞), what voltage would appear across R₂?',
           unit: 'V',
           expected: p.idealReading,
-          hint: 'Apply VDR: 12 × 10k / (10k + 10k).',
+          hint: 'Apply the Voltage Divider Rule: v_out = V_s · R_target / (R_series + R_target).',
           explanation: `V_ideal = ${p.idealReading.toFixed(2)} V.`,
         },
         {
@@ -1608,7 +1608,7 @@ export function generateGuidedLessonExercise(
           prompt: 'Combine R₂ = 10 kΩ in parallel with R_v = 40 kΩ (in kΩ).',
           unit: 'kΩ',
           expected: 8,
-          hint: '(10 × 40) / (10 + 40).',
+          hint: 'Combine two parallel resistors using R_eq = (R_a · R_b) / (R_a + R_b).',
           explanation: 'R_eff = (10 × 40) / 50 = 8 kΩ.',
         },
         {
@@ -1618,7 +1618,7 @@ export function generateGuidedLessonExercise(
           prompt: 'Now apply VDR with R₁ = 10 kΩ and R_eff = 8 kΩ to find the loaded voltmeter reading.',
           unit: 'V',
           expected: p.actualReading,
-          hint: 'Compute 12 × 8 / (10 + 8).',
+          hint: 'Re-apply the Voltage Divider Rule using the loaded parallel resistance.',
           explanation: `V_loaded = 12 × 8 / 18 = ${p.actualReading.toFixed(3)} V (${p.percentError.toFixed(1)}% low due to loading).`,
         },
       ],
@@ -1689,7 +1689,7 @@ export function generateGuidedLessonExercise(
           unit: 'Ω',
           expected: 4,
           stageNetlist: netReduced,
-          hint: 'R₂₃ = (6 × 12) / (6 + 12).',
+          hint: 'Combine two parallel resistors using R_parallel = (R_a · R_b) / (R_a + R_b).',
           explanation: '6 || 12 = 72 / 18 = 4 Ω, simplifying the circuit to a clean 2-resistor divider!',
         },
         {
@@ -1699,7 +1699,7 @@ export function generateGuidedLessonExercise(
           prompt: `Using the simplified divider (Vs = ${Vs} V, R₁ = 4 Ω, R₂₃ = 4 Ω), solve v_o.`,
           unit: 'V',
           expected: Vs / 2,
-          hint: `v_o = ${Vs} × 4 / (4 + 4).`,
+          hint: 'Apply the Voltage Divider Rule: v_out = V_s · R_parallel / (R_series + R_parallel).',
           explanation: `v_o = ${Vs} × (4 / 8) = ${Vs / 2} V.`,
         },
       ],
@@ -1755,10 +1755,10 @@ export function generateGuidedLessonExercise(
           kind: 'numeric',
           id: 's2',
           title: `Step 2 · Solve ${firstTarget.label}`,
-          prompt: `Solve the system of equations (${p.equationSteps.map((s) => s.acceptedEquations[0]).join(' ; ')}) for ${firstTarget.label}.`,
+          prompt: `Formulate the KCL/KVL equations from the schematic and solve for ${firstTarget.label}.`,
           unit: firstTarget.unit,
           expected: firstTarget.value,
-          hint: `First write ${p.equationSteps[0]?.acceptedEquations[0] ?? 'KCL/KVL'}, then isolate ${firstTarget.label}.`,
+          hint: 'Write the KCL/KVL constraint equations from the schematic, then solve the linear system for the target variable.',
           explanation: `${firstTarget.label} = ${formatCleanNumber(firstTarget.value, 3)} ${firstTarget.unit}.`,
         },
       ],
@@ -1811,7 +1811,7 @@ export function generateGuidedLessonExercise(
           unit: 'V',
           expected: vo1,
           stageNetlist: sub1,
-          hint: 'With Is₁ open, R₁ and R₂ form a simple series Voltage Divider across Vs₁.',
+          hint: 'With the current source opened, apply the Voltage Divider Rule to the active resistive path.',
           explanation: `v_o⁽¹⁾ = ${formatCleanNumber(vo1, 3)} V.`,
         },
         {
@@ -1822,7 +1822,7 @@ export function generateGuidedLessonExercise(
           unit: 'V',
           expected: vo2,
           stageNetlist: sub2,
-          hint: 'With Vs₁ shorted, R₁ and R₂ are in parallel across Is₁: v_o⁽²⁾ = Is₁ · (R₁ ∥ R₂).',
+          hint: 'With the voltage source shorted, combine parallel resistances and apply Ohm’s Law.',
           explanation: `v_o⁽²⁾ = ${formatCleanNumber(vo2, 3)} V, so total v_o = ${formatCleanNumber(p.totalResponse, 3)} V.`,
         },
       ],
@@ -2057,7 +2057,7 @@ export function generateGuidedLessonExercise(
           unit: '°',
           expected: p.sourcePhasorAngleDeg,
           isAngle: true,
-          hint: p.sourceFunc === 'sin' ? 'Subtract 90° to convert sin to cos!' : 'Already a cos waveform.',
+          hint: 'Use sin(ωt + θ) = cos(ωt + θ − 90°) for sine sources; cosine sources keep their phase angle.',
           explanation: `Source phasor is ${p.sourceMag}∠${p.sourcePhasorAngleDeg}° V.`,
         },
         {

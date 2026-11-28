@@ -131,7 +131,7 @@ export function checkLinearEquationEquivalence(
     return {
       isValid: false,
       status: 'parse-error',
-      message: `Could not parse linear equation. Use variables: ${variables.join(', ')} (e.g., ${variables[0]}/6 + ${variables[0]}/12 = 6).`,
+      message: `Could not parse linear equation. Use numeric constants and variables (${variables.join(', ')}), e.g. x/10 + (x - y)/5 = 2.`,
     };
   }
 

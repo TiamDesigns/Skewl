@@ -21,10 +21,23 @@ const MIME_TYPES = {
 function getPackageVersion() {
   try {
     const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '../package.json'), 'utf8'));
-    return pkg.version || '1.1.0';
+    return pkg.version || '1.3.0';
   } catch {
-    return '1.1.0';
+    return '1.3.0';
   }
+}
+
+function compareSemverFilenamesDesc(a, b) {
+  const parseTuple = (name) => {
+    const m = /Skewl-(\d+)\.(\d+)\.(\d+)-Android\.apk/i.exec(name);
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [0, 0, 0];
+  };
+  const ta = parseTuple(a);
+  const tb = parseTuple(b);
+  for (let i = 0; i < 3; i++) {
+    if (tb[i] !== ta[i]) return tb[i] - ta[i];
+  }
+  return b.localeCompare(a);
 }
 
 const APK_FILENAME = `Skewl-${getPackageVersion()}-Android.apk`;
@@ -62,8 +75,8 @@ function findAndroidApkPath() {
       const match = fs
         .readdirSync(dir)
         .filter((name) => /^Skewl-.*-Android\.apk$/i.test(name))
-        .sort()
-        .pop();
+        .sort(compareSemverFilenamesDesc)
+        .shift();
       if (match) return path.join(dir, match);
     } catch {
       // Ignore unreadable or missing directories

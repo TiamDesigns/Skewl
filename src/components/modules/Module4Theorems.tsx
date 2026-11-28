@@ -10,17 +10,31 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  buildTwoTerminalTask,
+  gradeCircuitBuildTask,
+  type CircuitGradeResult,
+} from '../../engine/circuitBuilderGrader';
+import {
   generateMod4Problem,
   type Mod4Problem,
   type Mod4SandboxMode,
 } from '../../engine/circuitGenerators';
-import { formatCleanNumber, getDifficultyTier, isNumericClose, pickNaturalVariety } from '../../engine/curriculum';
+import {
+  formatCleanNumber,
+  getDifficultyTier,
+  isNumericClose,
+  pickNaturalVariety,
+} from '../../engine/curriculum';
+import type { ScratchPageData } from '../../engine/scratchpadStore';
 import { solveCircuit } from '../../engine/solver';
 import type { CircuitBranch, CircuitNetlist, DifficultyTier } from '../../engine/types';
+import { CircuitBuilderCanvas } from '../common/CircuitBuilderCanvas';
+import { EngText } from '../common/EngText';
+import { LyryxStepper, type LyryxStepDef } from '../common/LyryxStepper';
+import { MathTex } from '../common/MathTex';
 import type { ModuleTrainerProps } from '../common/ModuleProps';
 import { CircuitSchematicSVG } from '../schematic/CircuitSchematicSVG';
 import { TellegenBalanceBar } from '../schematic/TellegenBalanceBar';
-import { MathTex } from '../common/MathTex';
 
 type Mod4Subject = 'superposition' | 'thevenin-indep' | 'thevenin-dep';
 
@@ -69,6 +83,13 @@ export const Module4Theorems: React.FC<ModuleTrainerProps> = ({
   const [rthInput, setRthInput] = useState('');
   const [pmaxInput, setPmaxInput] = useState('');
   const [revInput, setRevInput] = useState('');
+
+  // Lyryx progressive state
+  const [stepIdx, setStepIdx] = useState(0);
+  const [stepOutcomes, setStepOutcomes] = useState<Record<number, 'passed' | 'revealed'>>({});
+  const [stepMistakes, setStepMistakes] = useState<Record<number, number>>({});
+  const [stepError, setStepError] = useState<string | null>(null);
+  const [equivGrade, setEquivGrade] = useState<CircuitGradeResult | null>(null);
   const [feedback, setFeedback] = useState<{ checked: boolean; correct: boolean } | null>(null);
 
   const partialSources = useMemo(
@@ -79,6 +100,29 @@ export const Module4Theorems: React.FC<ModuleTrainerProps> = ({
       ],
     [problem.partialSourceOrder],
   );
+
+  // Build either Thévenin or Norton equivalent circuit task deterministically for theorem problems
+  const equivBuildTask = useMemo(() => {
+    if (problem.reverseSolve || problem.sandboxMode === 'superposition') return null;
+    const useNorton =
+      problem.pMax === null
+        ? problem.netlist.id.length % 2 === 1
+        : problem.netlist.title.length % 3 === 1;
+    return buildTwoTerminalTask({
+      kind: useNorton ? 'norton' : 'thevenin',
+      expectedVoc: problem.voc,
+      expectedIsc: problem.isc,
+      expectedRth: problem.rth,
+    });
+  }, [problem]);
+
+  const [equivPage, setEquivPage] = useState<ScratchPageData>(
+    () => equivBuildTask?.starterPage ?? { strokes: [], components: [], wires: [] },
+  );
+
+  useEffect(() => {
+    if (equivBuildTask) setEquivPage(equivBuildTask.starterPage);
+  }, [equivBuildTask]);
 
   const loadNewProblem = (mode: Mod4SandboxMode, targetTier: DifficultyTier) => {
     const next = generateMod4Problem(mode, pickNaturalVariety(targetTier), targetTier);
@@ -93,6 +137,11 @@ export const Module4Theorems: React.FC<ModuleTrainerProps> = ({
     setRthInput('');
     setPmaxInput('');
     setRevInput('');
+    setStepIdx(0);
+    setStepOutcomes({});
+    setStepMistakes({});
+    setStepError(null);
+    setEquivGrade(null);
     setFeedback(null);
   };
 
@@ -192,59 +241,361 @@ export const Module4Theorems: React.FC<ModuleTrainerProps> = ({
     setPromptBranch(null);
   };
 
-  const handleVerifyAnswer = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (feedback) return;
+  const recordStepMiss = (idx: number, msg: string | null) => {
+    setStepMistakes((m) => ({ ...m, [idx]: (m[idx] ?? 0) + 1 }));
+    setStepError(msg);
+  };
 
-    if (problem.reverseSolve && problem.reverseUnknown) {
-      const val = Number(revInput);
-      if (Number.isNaN(val) || revInput.trim() === '') return;
-      const correct = isNumericClose(val, problem.reverseUnknown.expectedValue, 0.04, 0.1);
+  const advanceStep = (
+    idx: number,
+    outcome: 'passed' | 'revealed',
+    totalSteps: number,
+  ) => {
+    const nextOutcomes = { ...stepOutcomes, [idx]: outcome };
+    setStepOutcomes(nextOutcomes);
+    setStepError(null);
+    if (idx + 1 >= totalSteps) {
+      setStepIdx(totalSteps);
+      const anyRevealed = Object.values(nextOutcomes).some((o) => o === 'revealed');
+      const totalMisses = Object.values(stepMistakes).reduce((a, b) => a + b, 0);
+      const correct = !anyRevealed && totalMisses <= 2;
       setFeedback({ checked: true, correct });
       onRecordAttempt(subjectId, correct);
-      return;
+    } else {
+      setStepIdx(idx + 1);
+    }
+  };
+
+  const statusOf = (idx: number): LyryxStepDef['status'] => {
+    if (stepOutcomes[idx]) return stepOutcomes[idx];
+    if (idx === stepIdx && !feedback) return 'active';
+    return 'locked';
+  };
+
+  const buildSteps = (): LyryxStepDef[] => {
+    if (problem.reverseSolve && problem.reverseUnknown) {
+      return [
+        {
+          id: 'rev',
+          title: `Solve Backward for ${problem.reverseUnknown.symbol}`,
+          subtitle: problem.reverseUnknown.givenText,
+          status: statusOf(0),
+          summary: `${problem.reverseUnknown.expectedValue} ${problem.reverseUnknown.unit}`,
+          errorMessage: stepIdx === 0 ? stepError : null,
+          renderBody: () => (
+            <div>
+              <label className="block text-xs font-bold mb-1">
+                Enter{' '}
+                <span className="font-mono-eng" style={{ color: 'var(--accent-terracotta)' }}>
+                  <EngText text={problem.reverseUnknown!.symbol} />
+                </span>{' '}
+                ({problem.reverseUnknown!.unit}):
+              </label>
+              <input
+                type="number"
+                step="any"
+                disabled={statusOf(0) !== 'active'}
+                value={revInput}
+                onChange={(e) => setRevInput(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg border-[1.5px] skewl-surface-soft text-sm font-mono-eng tabular-nums"
+              />
+            </div>
+          ),
+          onCheck: () => {
+            const val = Number(revInput);
+            if (!revInput.trim() || Number.isNaN(val)) {
+              recordStepMiss(0, 'Enter a valid numeric value.');
+              return;
+            }
+            if (isNumericClose(val, problem.reverseUnknown!.expectedValue, 0.04, 0.1)) {
+              advanceStep(0, 'passed', 1);
+            } else {
+              recordStepMiss(0, 'Not quite — substitute the given theorem relation back into the network equation.');
+            }
+          },
+          onRevealAndContinue: () => {
+            setRevInput(String(problem.reverseUnknown!.expectedValue));
+            advanceStep(0, 'revealed', 1);
+          },
+        },
+      ];
     }
 
     if (problem.sandboxMode === 'superposition') {
-      const allEntered =
-        partialSources.every((src) => {
-          const valStr = partialInputs[src.id] ?? '';
-          return valStr.trim() !== '' && !Number.isNaN(Number(valStr));
-        }) &&
-        vocInput.trim() !== '' &&
-        !Number.isNaN(Number(vocInput));
-      if (!allEntered) return;
-
-      const partialsOk = partialSources.every((src) => {
+      const total = partialSources.length + 1;
+      const steps: LyryxStepDef[] = partialSources.map((src, idx) => {
         const expected = problem.partialResponses?.[src.id] ?? 0;
-        return isNumericClose(Number(partialInputs[src.id]), expected, 0.04, 0.1);
+        const val = partialInputs[src.id] ?? '';
+        const zeros = partialSources
+          .filter((o) => o.id !== src.id)
+          .map((o) => `${o.label} → ${o.type === 'V' ? 'SHORT' : 'OPEN'}`)
+          .join(', ');
+        return {
+          id: `sp-${src.id}`,
+          title: `Partial Response with ${src.label} Active`,
+          subtitle: `Use the left sandbox to zero others (${zeros}), then compute v_o⁽${idx + 1}⁾.`,
+          status: statusOf(idx),
+          summary: `${formatCleanNumber(expected, 2)} V`,
+          errorMessage: stepIdx === idx ? stepError : null,
+          renderBody: () => (
+            <div>
+              <label className="block text-xs font-bold mb-1">
+                <EngText text={`Partial v_o⁽${idx + 1}⁾ (${src.label} only active) [V]:`} />
+              </label>
+              <input
+                type="number"
+                step="any"
+                disabled={statusOf(idx) !== 'active'}
+                value={val}
+                onChange={(e) =>
+                  setPartialInputs((prev) => ({ ...prev, [src.id]: e.target.value }))
+                }
+                className="w-full px-3 py-1.5 rounded-lg border-[1.5px] skewl-surface-soft text-xs font-mono-eng tabular-nums"
+              />
+            </div>
+          ),
+          onCheck: () => {
+            const num = Number(val);
+            if (!val.trim() || Number.isNaN(num)) {
+              recordStepMiss(idx, 'Enter a valid voltage.');
+              return;
+            }
+            if (isNumericClose(num, expected, 0.04, 0.1)) advanceStep(idx, 'passed', total);
+            else recordStepMiss(idx, `Keep ONLY ${src.label} (and any dependent sources) active, then re-check v_o.`);
+          },
+          onRevealAndContinue: () => {
+            setPartialInputs((p) => ({ ...p, [src.id]: String(formatCleanNumber(expected, 3)) }));
+            advanceStep(idx, 'revealed', total);
+          },
+        };
       });
-      const correct = partialsOk && isNumericClose(Number(vocInput), problem.totalResponse, 0.04, 0.1);
-      setFeedback({ checked: true, correct });
-      onRecordAttempt(subjectId, correct);
-      return;
+
+      const sumIdx = partialSources.length;
+      steps.push({
+        id: 'sp-total',
+        title: `Sum Partial Responses for Total ${problem.targetVarLabel}`,
+        subtitle: 'Add the individual contributions algebraically.',
+        status: statusOf(sumIdx),
+        summary: `${formatCleanNumber(problem.totalResponse, 2)} V`,
+        errorMessage: stepIdx === sumIdx ? stepError : null,
+        renderBody: () => (
+          <div>
+            <label className="block text-xs font-bold mb-1">
+              Total <EngText text={problem.targetVarLabel} /> [V]:
+            </label>
+            <input
+              type="number"
+              step="any"
+              disabled={statusOf(sumIdx) !== 'active'}
+              value={vocInput}
+              onChange={(e) => setVocInput(e.target.value)}
+              className="w-full px-3 py-1.5 rounded-lg border-[1.5px] skewl-surface-soft text-xs font-mono-eng tabular-nums"
+            />
+          </div>
+        ),
+        onCheck: () => {
+          const num = Number(vocInput);
+          if (!vocInput.trim() || Number.isNaN(num)) {
+            recordStepMiss(sumIdx, 'Enter the total voltage.');
+            return;
+          }
+          if (isNumericClose(num, problem.totalResponse, 0.04, 0.1)) {
+            advanceStep(sumIdx, 'passed', total);
+          } else {
+            recordStepMiss(sumIdx, 'Sum your partial contributions cleanly: v_o = Σ v_o⁽ᵏ⁾.');
+          }
+        },
+        onRevealAndContinue: () => {
+          setVocInput(String(formatCleanNumber(problem.totalResponse, 3)));
+          advanceStep(sumIdx, 'revealed', total);
+        },
+      });
+      return steps;
     }
 
-    const v = Number(vocInput);
-    const r = Number(rthInput);
-    const isc = Number(iscInput);
-    if (Number.isNaN(v) || Number.isNaN(r) || Number.isNaN(isc) || !vocInput || !rthInput || !iscInput) return;
+    // Thévenin / Norton multi-step + Equivalent Circuit Builder step!
+    const hasPmax = problem.pMax !== null;
+    const total = hasPmax ? 4 : 3;
 
-    let pmaxOk = true;
-    if (problem.pMax !== null) {
-      const pm = Number(pmaxInput);
-      if (Number.isNaN(pm) || !pmaxInput) return;
-      pmaxOk = isNumericClose(pm, problem.pMax, 0.04, 0.12);
+    const steps: LyryxStepDef[] = [
+      {
+        id: 'th-voc',
+        title: 'Compute Open-Circuit Voltage V_oc (V_a − V_b)',
+        subtitle: 'With port a–b open and all original sources active, solve V_oc.',
+        status: statusOf(0),
+        summary: `${formatCleanNumber(problem.voc, 2)} V`,
+        errorMessage: stepIdx === 0 ? stepError : null,
+        renderBody: () => (
+          <div>
+            <label className="block text-xs font-bold mb-1">
+              <EngText text="V_oc (V)" />
+            </label>
+            <input
+              type="number"
+              step="any"
+              disabled={statusOf(0) !== 'active'}
+              value={vocInput}
+              onChange={(e) => setVocInput(e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded-lg border-[1.5px] skewl-surface-soft text-xs font-mono-eng tabular-nums"
+            />
+          </div>
+        ),
+        onCheck: () => {
+          const v = Number(vocInput);
+          if (!vocInput.trim() || Number.isNaN(v)) {
+            recordStepMiss(0, 'Enter V_oc first.');
+            return;
+          }
+          if (isNumericClose(v, problem.voc, 0.04, 0.1)) advanceStep(0, 'passed', total);
+          else recordStepMiss(0, 'Check port polarity (V_a − V_b) and restore any deactivated sources before solving V_oc.');
+        },
+        onRevealAndContinue: () => {
+          setVocInput(String(formatCleanNumber(problem.voc, 3)));
+          advanceStep(0, 'revealed', total);
+        },
+      },
+      {
+        id: 'th-rth-isc',
+        title: 'Compute Thévenin Resistance R_Th & Norton Current I_sc',
+        subtitle: 'Zero independent sources on the left schematic (keep dependent sources active!) and attach 1V / 1A test source.',
+        status: statusOf(1),
+        summary: `R_Th=${formatCleanNumber(problem.rth, 2)}Ω, I_sc=${formatCleanNumber(problem.isc, 2)}A`,
+        errorMessage: stepIdx === 1 ? stepError : null,
+        renderBody: () => (
+          <div className="grid grid-cols-2 gap-2.5 text-xs">
+            <div>
+              <label className="block text-[11px] font-bold mb-1">
+                <EngText text="R_Th (Ω)" />
+              </label>
+              <input
+                type="number"
+                step="any"
+                disabled={statusOf(1) !== 'active'}
+                value={rthInput}
+                onChange={(e) => setRthInput(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded-lg border-[1.5px] skewl-surface-soft text-xs font-mono-eng tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold mb-1">
+                <EngText text="I_sc (A)" />
+              </label>
+              <input
+                type="number"
+                step="any"
+                disabled={statusOf(1) !== 'active'}
+                value={iscInput}
+                onChange={(e) => setIscInput(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded-lg border-[1.5px] skewl-surface-soft text-xs font-mono-eng tabular-nums"
+              />
+            </div>
+          </div>
+        ),
+        onCheck: () => {
+          const r = Number(rthInput);
+          const isc = Number(iscInput);
+          if (!rthInput.trim() || !iscInput.trim() || Number.isNaN(r) || Number.isNaN(isc)) {
+            recordStepMiss(1, 'Enter both R_Th and I_sc.');
+            return;
+          }
+          const ok =
+            isNumericClose(r, problem.rth, 0.04, 0.1) &&
+            isNumericClose(isc, problem.isc, 0.04, 0.12);
+          if (ok) advanceStep(1, 'passed', total);
+          else {
+            recordStepMiss(
+              1,
+              'Check R_Th = v_test / i_test (note active dependent sources can yield negative R_Th) and I_sc = V_oc / R_Th.',
+            );
+          }
+        },
+        onRevealAndContinue: () => {
+          setRthInput(String(formatCleanNumber(problem.rth, 3)));
+          setIscInput(String(formatCleanNumber(problem.isc, 3)));
+          advanceStep(1, 'revealed', total);
+        },
+      },
+      {
+        id: 'th-build-equiv',
+        title: equivBuildTask?.title ?? 'Build Equivalent Circuit (a–b)',
+        subtitle: equivBuildTask?.prompt,
+        status: statusOf(2),
+        summary: equivBuildTask?.kind === 'norton' ? 'Norton Built ✓' : 'Thévenin Built ✓',
+        errorMessage: stepIdx === 2 ? stepError : null,
+        renderBody: () =>
+          equivBuildTask ? (
+            <CircuitBuilderCanvas
+              task={equivBuildTask}
+              value={equivPage}
+              onChange={(next) => {
+                setEquivPage(next);
+                setEquivGrade(null);
+                setStepError(null);
+              }}
+              disabled={statusOf(2) !== 'active'}
+              gradeResult={equivGrade}
+            />
+          ) : null,
+        onCheck: () => {
+          if (!equivBuildTask) {
+            advanceStep(2, 'passed', total);
+            return;
+          }
+          const res = gradeCircuitBuildTask(equivBuildTask, equivPage);
+          setEquivGrade(res);
+          if (res.correct) advanceStep(2, 'passed', total);
+          else recordStepMiss(2, null);
+        },
+        onRevealAndContinue: () => advanceStep(2, 'revealed', total),
+      },
+    ];
+
+    if (hasPmax && problem.pMax !== null) {
+      steps.push({
+        id: 'th-pmax',
+        title: 'Compute Maximum Load Power Transfer P_max',
+        subtitle: 'Set load R_L = R_Th and calculate P_max = V_oc² / (4 R_Th).',
+        status: statusOf(3),
+        summary: `${formatCleanNumber(problem.pMax, 2)} W`,
+        errorMessage: stepIdx === 3 ? stepError : null,
+        renderBody: () => (
+          <div>
+            <label className="block text-[11px] font-bold mb-1">
+              <EngText text="P_max (W)" />
+            </label>
+            <input
+              type="number"
+              step="any"
+              disabled={statusOf(3) !== 'active'}
+              value={pmaxInput}
+              onChange={(e) => setPmaxInput(e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded-lg border-[1.5px] skewl-surface-soft text-xs font-mono-eng tabular-nums"
+            />
+          </div>
+        ),
+        onCheck: () => {
+          const pm = Number(pmaxInput);
+          if (!pmaxInput.trim() || Number.isNaN(pm)) {
+            recordStepMiss(3, 'Enter P_max in Watts.');
+            return;
+          }
+          if (isNumericClose(pm, problem.pMax!, 0.04, 0.12)) {
+            advanceStep(3, 'passed', total);
+          } else {
+            recordStepMiss(3, 'Use P_max = V_oc² / (4 R_Th).');
+          }
+        },
+        onRevealAndContinue: () => {
+          setPmaxInput(String(formatCleanNumber(problem.pMax!, 3)));
+          advanceStep(3, 'revealed', total);
+        },
+      });
     }
 
-    const correct =
-      isNumericClose(v, problem.voc, 0.04, 0.1) &&
-      isNumericClose(r, problem.rth, 0.04, 0.1) &&
-      isNumericClose(isc, problem.isc, 0.04, 0.12) &&
-      pmaxOk;
-    setFeedback({ checked: true, correct });
-    onRecordAttempt(subjectId, correct);
+    return steps;
   };
+
+  const lyryxSteps = buildSteps();
 
   const maxPowerCurve = useMemo(() => {
     if (problem.pMax === null) return null;
@@ -302,7 +653,7 @@ export const Module4Theorems: React.FC<ModuleTrainerProps> = ({
                       : 'skewl-surface-soft opacity-80 hover:opacity-100'
                   }`}
                 >
-                  <span>{lbl}</span>
+                  <span><EngText text={lbl} /></span>
                   <span className="font-mono-eng tabular-nums text-[10px] opacity-85">
                     ({Math.min(sStreak, 5)}/5)
                   </span>
@@ -320,7 +671,6 @@ export const Module4Theorems: React.FC<ModuleTrainerProps> = ({
           </button>
         </div>
 
-        {/* Benchmark Mode Quick Chips */}
         {subjectId !== 'superposition' && (
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-[10px] font-mono-eng font-bold uppercase opacity-65 mr-1">
@@ -431,7 +781,7 @@ export const Module4Theorems: React.FC<ModuleTrainerProps> = ({
               style={{ borderColor: 'var(--accent-gold)' }}
             >
               <div className="font-bold" style={{ color: 'var(--accent-gold)' }}>
-                Deactivate {promptBranch.label} ({promptBranch.type === 'V' ? 'Voltage' : 'Current'} Source):
+                Deactivate <EngText text={promptBranch.label} /> ({promptBranch.type === 'V' ? 'Voltage' : 'Current'} Source):
               </div>
               <div className="flex flex-wrap gap-1.5">
                 <button
@@ -473,12 +823,11 @@ export const Module4Theorems: React.FC<ModuleTrainerProps> = ({
               ) : (
                 <CheckCircle2 className="w-4 h-4 shrink-0" />
               )}
-              <span>{sourceAlert.msg}</span>
+              <span><EngText text={sourceAlert.msg} /></span>
             </div>
           )}
         </div>
 
-        {/* Analog Field Telemetry Plaques (numbers locked until answer checked) */}
         <div className="skewl-card p-3.5 text-xs space-y-2.5">
           <div className="flex items-center justify-between font-bold">
             <span className="font-mono-eng uppercase tracking-wider">
@@ -494,7 +843,9 @@ export const Module4Theorems: React.FC<ModuleTrainerProps> = ({
             <div className="flex items-center justify-between skewl-plaque px-3 py-2 font-mono-eng tabular-nums">
               <span className="flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full" style={{ backgroundColor: 'var(--accent)' }} />
-                <span>Output across {problem.targetBranchId.toUpperCase()} ({problem.targetVarLabel}):</span>
+                <span>
+                  Output across {problem.targetBranchId.toUpperCase()} (<EngText text={problem.targetVarLabel} />):
+                </span>
               </span>
               <span className="font-bold skewl-accent-text">
                 {feedback?.checked
@@ -511,7 +862,7 @@ export const Module4Theorems: React.FC<ModuleTrainerProps> = ({
               <div className="skewl-plaque px-3 py-2 flex justify-between items-center">
                 <span className="flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full" style={{ backgroundColor: 'var(--accent)' }} />
-                  <span>Port V_ab:</span>
+                  <span><EngText text="Port V_ab:" /></span>
                 </span>
                 <span className="font-bold skewl-accent-text">
                   {feedback?.checked ? `${livePortVoltage.toFixed(3)} V` : 'Solve on verify'}
@@ -545,159 +896,37 @@ export const Module4Theorems: React.FC<ModuleTrainerProps> = ({
           lockedMessage={
             feedback?.checked
               ? undefined
-              : 'Submit your theorem calculations to unlock the full Tellegen power balance.'
+              : 'Complete all steps to unlock the full Tellegen power balance.'
           }
         />
       </div>
 
-      {/* Right Pane */}
+      {/* Right Pane: Lyryx Step-by-Step + Thévenin/Norton Builder */}
       <div className="@[920px]:col-span-5 space-y-4">
         <div className="skewl-card p-5 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-lg font-display-ghibli font-bold">{problem.netlist.title}</h3>
           </div>
 
-          {problem.reverseSolve && problem.reverseUnknown ? (
-            <div
-              className="p-3 skewl-plaque text-xs"
-              style={{ borderColor: 'var(--accent-gold)', color: 'var(--accent-gold)' }}
-            >
-              {problem.reverseUnknown.givenText}. Solve backward for{' '}
-              <strong className="font-mono-eng">{problem.reverseUnknown.symbol}</strong>.
-            </div>
-          ) : problem.sandboxMode === 'superposition' ? (
+          {!problem.reverseSolve && problem.sandboxMode === 'superposition' ? (
             <p className="text-xs opacity-80">
-              Deactivate independent sources so only one is active per partial response (keep any dependent sources LOCKED ACTIVE!), then sum for <MathTex tex="v_o" />.
+              Deactivate independent sources so only one is active per step (keep dependent sources LOCKED ACTIVE!), then sum for <MathTex tex="v_o" />.
             </p>
-          ) : (
+          ) : !problem.reverseSolve ? (
             <p className="text-xs opacity-80">
-              Compute <MathTex tex="V_{\text{oc}}" />, <MathTex tex="R_{\text{Th}}" /> (dependent circuits can yield negative <MathTex tex="R_{\text{Th}}" />), and{' '}
-              {problem.pMax !== null ? <MathTex tex="P_{\max} = V_{\text{oc}}^2 / (4R_{\text{Th}})" /> : <MathTex tex="I_{\text{sc}} = V_{\text{oc}} / R_{\text{Th}}" />}.
+              Find <MathTex tex="V_{\text{oc}}" />, <MathTex tex="R_{\text{Th}}" />, and <MathTex tex="I_{\text{sc}}" />, then draw the equivalent circuit across port <span className="font-mono-eng font-bold">a–b</span>.
             </p>
-          )}
+          ) : null}
 
-          <form onSubmit={handleVerifyAnswer} className="space-y-3">
-            {problem.reverseSolve && problem.reverseUnknown ? (
-              <div>
-                <label className="block text-xs font-bold mb-1">
-                  Enter{' '}
-                  <span className="font-mono-eng" style={{ color: 'var(--accent-terracotta)' }}>
-                    {problem.reverseUnknown.symbol}
-                  </span>{' '}
-                  ({problem.reverseUnknown.unit}):
-                </label>
-                <input
-                  type="number"
-                  step="any"
-                  disabled={Boolean(feedback)}
-                  value={revInput}
-                  onChange={(e) => setRevInput(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border-[1.5px] skewl-surface-soft text-sm font-mono-eng tabular-nums"
-                />
-              </div>
-            ) : problem.sandboxMode === 'superposition' ? (
-              <div className="space-y-2.5">
-                {partialSources.map((src, idx) => (
-                  <div key={src.id}>
-                    <label className="block text-xs font-bold mb-1">
-                      {idx + 1}. Partial v_o⁽{idx + 1}⁾ ({src.label} only active) [V]:
-                    </label>
-                    <input
-                      type="number"
-                      step="any"
-                      disabled={Boolean(feedback)}
-                      value={partialInputs[src.id] ?? ''}
-                      onChange={(e) =>
-                        setPartialInputs((prev) => ({ ...prev, [src.id]: e.target.value }))
-                      }
-                      className="w-full px-3 py-1.5 rounded-lg border-[1.5px] skewl-surface-soft text-xs font-mono-eng tabular-nums"
-                    />
-                  </div>
-                ))}
-                <div>
-                  <label className="block text-xs font-bold mb-1">
-                    {partialSources.length + 1}. Total {problem.targetVarLabel} [V]:
-                  </label>
-                  <input
-                    type="number"
-                    step="any"
-                    disabled={Boolean(feedback)}
-                    value={vocInput}
-                    onChange={(e) => setVocInput(e.target.value)}
-                    className="w-full px-3 py-1.5 rounded-lg border-[1.5px] skewl-surface-soft text-xs font-mono-eng tabular-nums"
-                  />
-                </div>
-              </div>
-            ) : (
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block text-[11px] font-bold mb-1">V_oc (V)</label>
-                  <input
-                    type="number"
-                    step="any"
-                    disabled={Boolean(feedback)}
-                    value={vocInput}
-                    onChange={(e) => setVocInput(e.target.value)}
-                    className="w-full px-2.5 py-1.5 rounded-lg border-[1.5px] skewl-surface-soft text-xs font-mono-eng tabular-nums"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold mb-1">I_sc (A)</label>
-                  <input
-                    type="number"
-                    step="any"
-                    disabled={Boolean(feedback)}
-                    value={iscInput}
-                    onChange={(e) => setIscInput(e.target.value)}
-                    className="w-full px-2.5 py-1.5 rounded-lg border-[1.5px] skewl-surface-soft text-xs font-mono-eng tabular-nums"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold mb-1">R_Th (Ω)</label>
-                  <input
-                    type="number"
-                    step="any"
-                    disabled={Boolean(feedback)}
-                    value={rthInput}
-                    onChange={(e) => setRthInput(e.target.value)}
-                    className="w-full px-2.5 py-1.5 rounded-lg border-[1.5px] skewl-surface-soft text-xs font-mono-eng tabular-nums"
-                  />
-                </div>
-                {problem.pMax !== null && (
-                  <div>
-                    <label className="block text-[11px] font-bold mb-1">P_max (W)</label>
-                    <input
-                      type="number"
-                      step="any"
-                      disabled={Boolean(feedback)}
-                      value={pmaxInput}
-                      onChange={(e) => setPmaxInput(e.target.value)}
-                      className="w-full px-2.5 py-1.5 rounded-lg border-[1.5px] skewl-surface-soft text-xs font-mono-eng tabular-nums"
-                    />
-                  </div>
-                )}
-              </div>
-            )}
-
-            {!feedback ? (
-              <button type="submit" className="w-full py-2.5 skewl-tactile-btn skewl-accent-bg text-white text-xs font-bold">
-                Verify Solution
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={onNextQuestion}
-                className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 skewl-tactile-btn skewl-accent-bg text-white text-xs font-bold"
-              >
-                <span>{feedback.correct ? `Next Challenge (Tier ${tier})` : `Try Next (Tier ${tier})`}</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </form>
+          <LyryxStepper
+            steps={lyryxSteps}
+            mistakesOnActiveStep={stepMistakes[stepIdx] ?? 0}
+            headerBadge="One Step at a Time"
+          />
 
           {feedback && (
             <div
-              className="rounded-[10px] p-3.5 border-[1.5px] skewl-surface-soft text-xs space-y-2"
+              className="rounded-[10px] p-3.5 border-[1.5px] skewl-surface-soft text-xs space-y-2.5"
               style={{
                 borderColor: feedback.correct ? 'var(--accent)' : 'var(--accent-terracotta)',
               }}
@@ -708,66 +937,38 @@ export const Module4Theorems: React.FC<ModuleTrainerProps> = ({
               >
                 {feedback.correct ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <XCircle className="w-4 h-4 shrink-0" />}
                 <span>
-                  {problem.reverseSolve && problem.reverseUnknown
-                    ? `Expected ${problem.reverseUnknown.symbol} = ${problem.reverseUnknown.expectedValue}`
-                    : problem.sandboxMode === 'superposition'
-                      ? `${partialSources
-                          .map(
-                            (s, idx) =>
-                              `v_o(${idx + 1})=${formatCleanNumber(problem.partialResponses?.[s.id] ?? 0, 2)}V`,
-                          )
-                          .join(', ')}, total=${formatCleanNumber(problem.totalResponse, 2)}V`
-                      : `V_oc=${formatCleanNumber(problem.voc, 2)}V, R_Th=${formatCleanNumber(problem.rth, 2)}Ω, I_sc=${formatCleanNumber(problem.isc, 2)}A${problem.pMax !== null ? `, P_max=${formatCleanNumber(problem.pMax, 2)}W` : ' (Active negative R_Th!)'}`}
+                  <EngText
+                    text={
+                      problem.reverseSolve && problem.reverseUnknown
+                        ? `Expected ${problem.reverseUnknown.symbol} = ${problem.reverseUnknown.expectedValue}`
+                        : problem.sandboxMode === 'superposition'
+                          ? `${partialSources
+                              .map(
+                                (s, idx) =>
+                                  `v_o(${idx + 1})=${formatCleanNumber(problem.partialResponses?.[s.id] ?? 0, 2)}V`,
+                              )
+                              .join(', ')}, total=${formatCleanNumber(problem.totalResponse, 2)}V`
+                          : `V_oc=${formatCleanNumber(problem.voc, 2)}V, R_Th=${formatCleanNumber(problem.rth, 2)}Ω, I_sc=${formatCleanNumber(problem.isc, 2)}A${problem.pMax !== null ? `, P_max=${formatCleanNumber(problem.pMax, 2)}W` : ' (Active negative R_Th!)'}`
+                    }
+                  />
                 </span>
               </div>
 
-              {!feedback.correct && (
-                <div className="skewl-parchment p-3 space-y-1 text-[11px]">
-                  <div className="font-display-ghibli font-bold text-xs">Why &amp; Worked Breakdown:</div>
-                  {problem.reverseSolve && problem.reverseUnknown ? (
-                    <p>
-                      • Substitute the given measurement ({problem.reverseUnknown.givenText}) into the equivalent network equation to isolate{' '}
-                      <strong className="font-mono-eng">{problem.reverseUnknown.symbol} = {problem.reverseUnknown.expectedValue} {problem.reverseUnknown.unit}</strong>.
-                    </p>
-                  ) : problem.sandboxMode === 'superposition' ? (
-                    <>
-                      {partialSources.map((src, idx) => {
-                        const zeros = partialSources
-                          .filter((o) => o.id !== src.id)
-                          .map((o) => `${o.label} → ${o.type === 'V' ? 'SHORT' : 'OPEN'}`)
-                          .join(', ');
-                        return (
-                          <p key={src.id}>
-                            • <strong>Step {idx + 1}:</strong> Keep {src.label} active ({zeros}) → v_o⁽{idx + 1}⁾ ={' '}
-                            <strong>{(problem.partialResponses?.[src.id] ?? 0).toFixed(3)} V</strong>.
-                          </p>
-                        );
-                      })}
-                      <p>
-                        • <strong>Final Sum:</strong> Total v_o ={' '}
-                        <strong>{problem.totalResponse.toFixed(3)} V</strong>.
-                      </p>
-                    </>
-                  ) : (
-                    <>
-                      <p>• <strong>Step 1 (Open-circuit V_oc):</strong> With port a–b open, solve V_a − V_b = <strong>{problem.voc.toFixed(3)} V</strong>.</p>
-                      <p>• <strong>Step 2 (Thévenin R_Th):</strong> Zero independent sources (V → Short, I → Open) while keeping any dependent sources ACTIVE, then apply a 1V/1A test source at port a–b (or compute V_oc / I_sc): R_Th = <strong>{problem.rth.toFixed(3)} Ω</strong>.</p>
-                      <p>• <strong>Step 3 ({problem.pMax !== null ? 'Max Power' : 'Short-Circuit I_sc'}):</strong>{' '}
-                        {problem.pMax !== null
-                          ? `P_max = V_oc² / (4 · R_Th) = (${problem.voc.toFixed(2)})² / (4 · ${problem.rth.toFixed(2)}) = ${problem.pMax.toFixed(3)} W.`
-                          : `I_sc = V_oc / R_Th = ${problem.voc.toFixed(2)} / ${problem.rth.toFixed(2)} = ${problem.isc.toFixed(3)} A (negative R_Th supplies extra power).`}
-                      </p>
-                    </>
-                  )}
-                </div>
-              )}
+              <button
+                type="button"
+                onClick={onNextQuestion}
+                className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 skewl-tactile-btn skewl-accent-bg text-white text-xs font-bold"
+              >
+                <span>{feedback.correct ? `Next Challenge (Tier ${tier})` : `Try Next (Tier ${tier})`}</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
             </div>
           )}
 
           {problem.sandboxMode !== 'superposition' && maxPowerCurve && (
             <div className="pt-3 border-t space-y-2" style={{ borderColor: 'var(--border-subtle)' }}>
               <div className="flex items-center justify-between text-xs font-bold">
-                <span className="font-display-ghibli">Maximum Power Transfer Curve (P_L vs. R_L)</span>
+                <span className="font-display-ghibli">Maximum Power Transfer Curve (<EngText text="P_L vs. R_L" />)</span>
                 <MathTex tex="R_L = R_{\text{Th}}" />
               </div>
               <svg viewBox="0 0 300 112" className="w-full h-28 rounded-lg skewl-plaque">

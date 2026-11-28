@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { readValidatedVersion, syncAndroidGradleVersion } = require('./version.cjs');
 
 function findJavaHome() {
   if (process.env.JAVA_HOME && fs.existsSync(path.join(process.env.JAVA_HOME, 'bin', 'javac.exe'))) {
@@ -90,8 +91,11 @@ function main() {
   const normalizedSdk = androidHome.replace(/\\/g, '/');
   fs.writeFileSync(localProps, `sdk.dir=${normalizedSdk}\n`, 'utf8');
 
+  const appVersion = readValidatedVersion(projectRoot);
+  syncAndroidGradleVersion(projectRoot);
+
   const gradlewBat = path.join(androidDir, 'gradlew.bat');
-  console.log('Building Android APK via Gradle (assembleDebug)...');
+  console.log(`Building Android APK v${appVersion} via Gradle (assembleDebug)...`);
   runOrThrow('cmd.exe', ['/d', '/c', gradlewBat, 'assembleDebug', '--no-daemon'], {
     cwd: androidDir,
     env,
@@ -102,8 +106,7 @@ function main() {
     throw new Error(`Expected APK output not found at ${builtApk}`);
   }
 
-  const pkg = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8'));
-  const apkFilename = `Skewl-${pkg.version || '1.1.0'}-Android.apk`;
+  const apkFilename = `Skewl-${appVersion}-Android.apk`;
 
   fs.mkdirSync(releaseDir, { recursive: true });
   for (const entry of fs.readdirSync(releaseDir)) {

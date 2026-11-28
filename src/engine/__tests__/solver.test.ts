@@ -4,6 +4,7 @@ import { checkLinearEquationEquivalence } from '../equationChecker';
 import {
   isNumericClose,
   CURRICULUM_MODULES,
+  INITIAL_PROGRESS,
   getAllSectionsOrdered,
   getModuleSubjectCompletion,
   getNextSection,
@@ -39,6 +40,10 @@ import {
   loadTrashedScratchpads,
   parseImportedScratchpadJson,
   pruneExpiredTrashedScratchpads,
+  extractAutoLabelIndex,
+  getAutoLabelPrefix,
+  resolveConnectedCircuitLabels,
+  resolveLabelsAfterWireAdded,
   resizeCircuitGroup,
   restoreScratchpadFromTrash,
   routeOrthogonalWire,
@@ -52,12 +57,30 @@ import {
   type SavedScratchpad,
   type ScratchPageData,
 } from '../scratchpadStore';
+import { recognizeAndStraightenStroke } from '../shapeRecognizer';
+import {
+  buildSwitchingTask,
+  buildTwoTerminalTask,
+  gradeCircuitBuildTask,
+  parseEngineeringNumericValue,
+} from '../circuitBuilderGrader';
 import {
   DEFAULT_CALC_MEMORY,
   evaluateEngineeringExpr,
   solveLinearEquationsText,
   solveLinearMatrixSystem,
 } from '../calculatorEngine';
+import { parseEngineeringTokens } from '../../components/common/EngText';
+import { BUILTIN_COURSES, type CourseDefinition } from '../../courses/registry';
+import {
+  addDaysIso,
+  generateBalancedStudyPlan,
+  getCourseTopicOptions,
+  getLocalDateIso,
+  loadStudyPlannerState,
+  saveStudyPlannerState,
+  type StudyPlannerState,
+} from '../studyPlanner';
 import {
   buildMod2MeteringNetlist,
   generateMod1PSCProblem,
@@ -71,6 +94,7 @@ import {
   generateMod7DampingProblem,
   generateMod7RLCSinusoidProblem,
   generateMod8ACPowerProblem,
+  type Mod2Topology,
   type Mod3ScenarioType,
   type Mod4SandboxMode,
 } from '../circuitGenerators';
@@ -1165,5 +1189,1031 @@ describe('Lives, Section Sequencing, Lessons/Examples (Tier<=3), and Scratchpad 
       expect(emptyReport.earnedPoints).toBe(0);
       expect(emptyReport.letterGrade).toBe('F');
     }
+  });
+
+  it('parses engineering subscripts and superscripts cleanly without altering ordinary text', () => {
+    expect(parseEngineeringTokens('v1/2')).toEqual([
+      { type: 'text', value: 'v' },
+      { type: 'sub', value: '1' },
+      { type: 'text', value: '/2' },
+    ]);
+
+    expect(parseEngineeringTokens('Z_Th*')).toEqual([
+      { type: 'text', value: 'Z' },
+      { type: 'sub', value: 'Th' },
+      { type: 'sup', value: '*' },
+    ]);
+
+    const exprTokens = parseEngineeringTokens('(v1-v2)/R3 + R_Th + V_oc + v_C1');
+    const subs = exprTokens.filter((t) => t.type === 'sub').map((t) => t.value);
+    expect(subs).toEqual(['1', '2', '3', 'Th', 'oc', 'C1']);
+
+    const expTokens = parseEngineeringTokens('e^(-t/τ) + v(0+) + i(0-)');
+    const sups = expTokens.filter((t) => t.type === 'sup').map((t) => t.value);
+    expect(sups).toEqual(['-t/τ', '+', '−']);
+
+    for (const unchanged of ['Q1', 'ELG 2138', 'Ch. 2', '10V']) {
+      expect(parseEngineeringTokens(unchanged)).toEqual([{ type: 'text', value: unchanged }]);
+    }
+  });
+
+  it('persists goals/exams and builds a balanced multi-course study plan accounting for exam dates', () => {
+    const store = new Map<string, string>();
+    const prevStorage = (globalThis as { localStorage?: Storage }).localStorage;
+    (globalThis as { localStorage?: Storage }).localStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+      clear: () => {
+        store.clear();
+      },
+      key: (i: number) => Array.from(store.keys())[i] ?? null,
+      get length() {
+        return store.size;
+      },
+    } as Storage;
+
+    try {
+      const today = getLocalDateIso(new Date(2026, 10, 1));
+      const examDateA = addDaysIso(today, 4);
+      const examDateB = addDaysIso(today, 6);
+
+      const customCourse: CourseDefinition = {
+        id: 'mat-2384',
+        code: 'MAT 2384',
+        title: 'Ordinary Differential Equations',
+        subtitle: 'Laplace & Systems',
+        description: 'ODEs',
+        accentHex: '#0ea5e9',
+        engine: 'custom-syllabus',
+        topics: [
+          { id: 't1', title: 'First-Order Equations', completed: false },
+          { id: 't2', title: 'Laplace Transforms', completed: true },
+        ],
+      };
+
+      const progress = {
+        ...INITIAL_PROGRESS,
+        mod1: {
+          ...INITIAL_PROGRESS.mod1,
+          badgeEarned: true,
+          subCompleted: { psc: true, rates: true, tellegen: true },
+        },
+      };
+
+      const elgTopics = getCourseTopicOptions(BUILTIN_COURSES[0], progress);
+      expect(elgTopics.some((t) => t.key === 'elg-2138:mod1' && t.completed)).toBe(true);
+      expect(elgTopics.some((t) => t.key === 'elg-2138:mod3:nodal-supernode')).toBe(true);
+
+      const result = generateBalancedStudyPlan({
+        todayIso: today,
+        dailyStudyMinutes: 120,
+        courses: [BUILTIN_COURSES[0], customCourse],
+        circuitProgress: progress,
+        exams: [
+          {
+            id: 'ex-1',
+            courseId: 'elg-2138',
+            courseCode: 'ELG 2138',
+            courseTitle: 'Circuit Theory I',
+            accentHex: '#e05a47',
+            title: 'Midterm 1',
+            examDate: examDateA,
+            checkedTopicKeys: ['elg-2138:mod1', 'elg-2138:mod3:nodal-supernode'],
+            customTopics: ['Op-Amp Summer Practice'],
+            reminderEnabled: true,
+            createdAt: 1,
+          },
+          {
+            id: 'ex-2',
+            courseId: 'mat-2384',
+            courseCode: 'MAT 2384',
+            courseTitle: 'Ordinary Differential Equations',
+            accentHex: '#0ea5e9',
+            title: 'Quiz 2',
+            examDate: examDateB,
+            checkedTopicKeys: ['mat-2384:topic:t1', 'mat-2384:topic:t2'],
+            customTopics: [],
+            reminderEnabled: true,
+            createdAt: 2,
+          },
+        ],
+      });
+
+      expect(result.coveredExamCount).toBe(2);
+      expect(result.sessions.some((s) => s.courseId === 'elg-2138')).toBe(true);
+      expect(result.sessions.some((s) => s.courseId === 'mat-2384')).toBe(true);
+
+      // Spread across multiple distinct days
+      const distinctDays = new Set(result.sessions.map((s) => s.date));
+      expect(distinctDays.size).toBeGreaterThanOrEqual(3);
+
+      // Mastered topics get shorter review duration (20m) vs incomplete topics (45m)
+      const mod1Review = result.sessions.find((s) => s.topicKey === 'elg-2138:mod1');
+      const nodeLearn = result.sessions.find((s) => s.topicKey === 'elg-2138:mod3:nodal-supernode');
+      expect(mod1Review?.minutes).toBe(20);
+      expect(nodeLearn?.minutes).toBe(45);
+
+      // Exam days throttle study load relative to normal 120-min budget
+      const examDayAMinutes = result.sessions
+        .filter((s) => s.date === examDateA)
+        .reduce((sum, s) => sum + s.minutes, 0);
+      expect(examDayAMinutes).toBeLessThan(120);
+
+      // LocalStorage persistence round-trip
+      const stateToSave: StudyPlannerState = {
+        goals: [
+          {
+            id: 'g-1',
+            courseId: 'elg-2138',
+            courseCode: 'ELG 2138',
+            moduleId: 'mod3',
+            title: 'Complete Module 3',
+            dueDate: addDaysIso(today, 3),
+            completed: false,
+            reminderEnabled: true,
+            reminderTime: '09:00',
+            createdAt: 1,
+          },
+        ],
+        exams: [],
+        planSessions: result.sessions,
+        planGeneratedAt: 12345,
+        dailyStudyMinutes: 120,
+        preferredReminderTime: '09:00',
+      };
+      saveStudyPlannerState(stateToSave);
+      const loaded = loadStudyPlannerState();
+      expect(loaded.goals).toHaveLength(1);
+      expect(loaded.planSessions).toHaveLength(result.sessions.length);
+      expect(loaded.dailyStudyMinutes).toBe(120);
+    } finally {
+      (globalThis as { localStorage?: Storage }).localStorage = prevStorage;
+    }
+  });
+
+  it('auto-labels connected components within isolated circuits while preserving labels on copy', () => {
+    const rA1: PlacedComponent = {
+      id: 'r-a1',
+      kind: 'resistor',
+      x: 240,
+      y: 120,
+      rotation: 0,
+      label: 'R',
+    };
+    const rA2: PlacedComponent = {
+      id: 'r-a2',
+      kind: 'resistor',
+      x: 384,
+      y: 120,
+      rotation: 0,
+      label: 'R',
+    };
+    const rIso: PlacedComponent = {
+      id: 'r-iso1',
+      kind: 'resistor',
+      x: 240,
+      y: 360,
+      rotation: 0,
+      label: 'R',
+    };
+
+    expect(getAutoLabelPrefix('resistor')).toBe('R');
+    expect(extractAutoLabelIndex('R12', 'R')).toBe(12);
+
+    // Step 1: Single resistor in Circuit A -> R1
+    const page1 = resolveConnectedCircuitLabels(
+      { strokes: [], components: [rA1], wires: [] },
+      ['r-a1'],
+    );
+    expect(page1.components[0].label).toBe('R1');
+
+    // Step 2: Second connected resistor in Circuit A -> R2
+    const tA1 = getComponentTerminals(page1.components[0]);
+    const tA2 = getComponentTerminals(rA2);
+    const wireA = { id: 'w-a', points: [tA1[1], tA2[0]] };
+    const page2 = resolveConnectedCircuitLabels(
+      { strokes: [], components: [...page1.components, rA2], wires: [wireA] },
+      ['r-a2'],
+    );
+    expect(page2.components.find((c) => c.id === 'r-a1')?.label).toBe('R1');
+    expect(page2.components.find((c) => c.id === 'r-a2')?.label).toBe('R2');
+
+    // Step 3: Unconnected resistor elsewhere on page -> isolated at R1
+    const page3 = resolveConnectedCircuitLabels(
+      { ...page2, components: [...page2.components, rIso] },
+      ['r-iso1'],
+    );
+    expect(page3.components.find((c) => c.id === 'r-iso1')?.label).toBe('R1');
+
+    // Step 4: Duplicating Circuit A preserves R1/R2 labels rather than bumping to R3/R4
+    const dup = duplicateCircuitGroup(
+      { strokes: [], components: [page1.components[0]], wires: [] },
+      ['r-a1'],
+      [],
+      0,
+      240,
+    );
+    expect(dup.nextPage.components.every((c) => c.label === 'R1')).toBe(true);
+
+    // Step 5: Merging two circuits via wire resolves unlocked R1 duplicate -> R3
+    const tIso = getComponentTerminals(rIso);
+    const mergeWire = { id: 'w-merge', points: [tA1[0], tIso[0]] };
+    const mergedPage = resolveLabelsAfterWireAdded(
+      { ...page3, wires: [...(page3.wires ?? []), mergeWire] },
+      mergeWire,
+    );
+    const labelsAfterMerge = mergedPage.components.map((c) => c.label);
+    expect(labelsAfterMerge).toContain('R1');
+    expect(labelsAfterMerge).toContain('R2');
+    expect(new Set(labelsAfterMerge).size).toBe(3);
+
+    // Locked component label stays unchanged on merge
+    const lockedPage = {
+      ...page3,
+      components: page3.components.map((c) =>
+        c.id === 'r-iso1' ? { ...c, labelLocked: true } : c,
+      ),
+      wires: [...(page3.wires ?? []), mergeWire],
+    };
+    const mergedLocked = resolveLabelsAfterWireAdded(lockedPage, mergeWire);
+    expect(mergedLocked.components.find((c) => c.id === 'r-iso1')?.label).toBe('R1');
+  });
+
+  it('recognizes and straightens held freehand strokes into clean geometric primitives', () => {
+    const sampleSeg = (pts: Array<{ x: number; y: number }>, stepsPerEdge = 10) => {
+      const out: Array<{ x: number; y: number; p: number }> = [];
+      for (let i = 0; i < pts.length - 1; i++) {
+        for (let k = 0; k < stepsPerEdge; k++) {
+          const t = k / stepsPerEdge;
+          out.push({
+            x: pts[i].x + (pts[i + 1].x - pts[i].x) * t,
+            y: pts[i].y + (pts[i + 1].y - pts[i].y) * t,
+            p: 0.6,
+          });
+        }
+      }
+      const last = pts[pts.length - 1];
+      out.push({ x: last.x, y: last.y, p: 0.6 });
+      return out;
+    };
+
+    // 1. Line (slightly noisy)
+    const linePts = Array.from({ length: 24 }, (_, i) => ({
+      x: 40 + i * 8,
+      y: 60 + Math.sin(i * 0.7) * 2.5,
+      p: 0.5,
+    }));
+    expect(recognizeAndStraightenStroke(linePts)?.kind).toBe('line');
+
+    // 2. Smooth open curve (parabolic arc)
+    const curvePts = Array.from({ length: 30 }, (_, i) => {
+      const t = i / 29;
+      return {
+        x: 40 + t * 180,
+        y: 180 - 4 * 90 * t * (1 - t),
+        p: 0.55,
+      };
+    });
+    expect(recognizeAndStraightenStroke(curvePts)?.kind).toBe('curve');
+
+    // 3. Circle
+    const circlePts = Array.from({ length: 48 }, (_, i) => {
+      const a = (i / 47) * Math.PI * 2;
+      return { x: 200 + 70 * Math.cos(a), y: 200 + 70 * Math.sin(a), p: 0.6 };
+    });
+    expect(recognizeAndStraightenStroke(circlePts)?.kind).toBe('circle');
+
+    // 4. Ellipse
+    const ellipsePts = Array.from({ length: 48 }, (_, i) => {
+      const a = (i / 47) * Math.PI * 2;
+      return { x: 200 + 115 * Math.cos(a), y: 200 + 45 * Math.sin(a), p: 0.6 };
+    });
+    expect(recognizeAndStraightenStroke(ellipsePts)?.kind).toBe('ellipse');
+
+    // 5. Triangle
+    const triPts = sampleSeg([
+      { x: 150, y: 50 },
+      { x: 240, y: 200 },
+      { x: 60, y: 200 },
+      { x: 150, y: 50 },
+    ]);
+    expect(recognizeAndStraightenStroke(triPts)?.kind).toBe('triangle');
+
+    // 6. Square
+    const sqPts = sampleSeg([
+      { x: 80, y: 80 },
+      { x: 180, y: 80 },
+      { x: 180, y: 180 },
+      { x: 80, y: 180 },
+      { x: 80, y: 80 },
+    ]);
+    expect(recognizeAndStraightenStroke(sqPts)?.kind).toBe('square');
+
+    // 7. Rectangle
+    const rectPts = sampleSeg([
+      { x: 60, y: 90 },
+      { x: 240, y: 90 },
+      { x: 240, y: 170 },
+      { x: 60, y: 170 },
+      { x: 60, y: 90 },
+    ]);
+    expect(recognizeAndStraightenStroke(rectPts)?.kind).toBe('rectangle');
+
+    // 8. Diamond
+    const diaPts = sampleSeg([
+      { x: 160, y: 60 },
+      { x: 230, y: 150 },
+      { x: 160, y: 240 },
+      { x: 90, y: 150 },
+      { x: 160, y: 60 },
+    ]);
+    expect(recognizeAndStraightenStroke(diaPts)?.kind).toBe('diamond');
+  });
+
+  it('grades embedded Thévenin, Norton, resistive, switching builds and exam circuits accurately', () => {
+    expect(parseEngineeringNumericValue('12V')).toBe(12);
+    expect(parseEngineeringNumericValue('1.5 kΩ')).toBe(1500);
+    expect(parseEngineeringNumericValue('R_Th = 4 Ω')).toBe(4);
+    expect(parseEngineeringNumericValue('-3.5 A')).toBe(-3.5);
+
+    // 1. Thévenin equivalent: portA -> R_Th -> mid -> V_Th(+ on a-side) -> portB
+    const thTask = buildTwoTerminalTask({
+      kind: 'thevenin',
+      expectedVoc: 12,
+      expectedRth: 4,
+    });
+    const rThComp: PlacedComponent = {
+      id: 'rth-1',
+      kind: 'resistor',
+      x: GRID_SIZE * 10,
+      y: GRID_SIZE * 4,
+      rotation: 0,
+      label: '4Ω',
+    };
+    const vThComp: PlacedComponent = {
+      id: 'vth-1',
+      kind: 'vsource',
+      x: GRID_SIZE * 8,
+      y: GRID_SIZE * 7,
+      rotation: 0, // term[0] (+ terminal) is top (y - 24), term[1] is bottom (y + 24)
+      label: '12V',
+    };
+    const rTerms = getComponentTerminals(rThComp);
+    const vTerms = getComponentTerminals(vThComp);
+    const portAPos = { x: GRID_SIZE * 15, y: GRID_SIZE * 4 };
+    const portBPos = { x: GRID_SIZE * 15, y: GRID_SIZE * 9 };
+
+    const validThPage: ScratchPageData = {
+      strokes: [],
+      components: [...thTask.starterPage.components, rThComp, vThComp],
+      wires: [
+        ...(thTask.starterPage.wires ?? []),
+        { id: 'w1', points: [rTerms[1], portAPos] },
+        { id: 'w2', points: [rTerms[0], vTerms[0]] },
+        { id: 'w3', points: [vTerms[1], portBPos] },
+      ],
+    };
+    expect(gradeCircuitBuildTask(thTask, validThPage).correct).toBe(true);
+
+    // Polarity reversal must fail with diagnostic hint
+    const reversedThPage: ScratchPageData = {
+      ...validThPage,
+      components: validThPage.components.map((c) =>
+        c.id === 'vth-1' ? { ...c, label: '-12V' } : c,
+      ),
+    };
+    const revRes = gradeCircuitBuildTask(thTask, reversedThPage);
+    expect(revRes.correct).toBe(false);
+    expect(revRes.details.join(' ')).toMatch(/polarity/i);
+
+    // 2. Norton equivalent: I_N and R_N in parallel between a and b
+    const nortonTask = buildTwoTerminalTask({
+      kind: 'norton',
+      expectedIsc: 3,
+      expectedRth: 4,
+    });
+    const iNComp: PlacedComponent = {
+      id: 'in-1',
+      kind: 'isource',
+      x: GRID_SIZE * 8,
+      y: GRID_SIZE * 6,
+      rotation: 270, // terms[0]=(0,+24) tail bottom -> portB, terms[1]=(0,-24) arrow head top -> portA
+      label: '3A',
+    };
+    const rNComp: PlacedComponent = {
+      id: 'rn-1',
+      kind: 'resistor',
+      x: GRID_SIZE * 11,
+      y: GRID_SIZE * 6,
+      rotation: 90,
+      label: '4Ω',
+    };
+    const iTerms = getComponentTerminals(iNComp);
+    const rNTerms = getComponentTerminals(rNComp);
+    const validNortonPage: ScratchPageData = {
+      strokes: [],
+      components: [...nortonTask.starterPage.components, iNComp, rNComp],
+      wires: [
+        ...(nortonTask.starterPage.wires ?? []),
+        { id: 'nw1', points: [iTerms[1], portAPos] },
+        { id: 'nw2', points: [rNTerms[0], portAPos] },
+        { id: 'nw3', points: [iTerms[0], portBPos] },
+        { id: 'nw4', points: [rNTerms[1], portBPos] },
+      ],
+    };
+    expect(gradeCircuitBuildTask(nortonTask, validNortonPage).correct).toBe(true);
+    const backwardsNortonPage: ScratchPageData = {
+      ...validNortonPage,
+      components: validNortonPage.components.map((c) =>
+        c.id === 'in-1' ? { ...c, label: '-3A' } : c,
+      ),
+    };
+    const bwNorton = gradeCircuitBuildTask(nortonTask, backwardsNortonPage);
+    expect(bwNorton.correct).toBe(false);
+    expect(bwNorton.details.join(' ')).toMatch(/backwards|arrow/i);
+
+    // 3. Resistive equivalent R_eq
+    const reqTask = buildTwoTerminalTask({
+      kind: 'resistive-eq',
+      expectedRth: 6,
+    });
+    const rEqComp: PlacedComponent = {
+      id: 'req-1',
+      kind: 'resistor',
+      x: GRID_SIZE * 11,
+      y: GRID_SIZE * 6,
+      rotation: 90,
+      label: '6Ω',
+    };
+    const rEqTerms = getComponentTerminals(rEqComp);
+    const validReqPage: ScratchPageData = {
+      strokes: [],
+      components: [...reqTask.starterPage.components, rEqComp],
+      wires: [
+        ...(reqTask.starterPage.wires ?? []),
+        { id: 'rq1', points: [rEqTerms[0], portAPos] },
+        { id: 'rq2', points: [rEqTerms[1], portBPos] },
+      ],
+    };
+    expect(gradeCircuitBuildTask(reqTask, validReqPage).correct).toBe(true);
+    const wrongReqPage: ScratchPageData = {
+      ...validReqPage,
+      components: validReqPage.components.map((c) =>
+        c.id === 'req-1' ? { ...c, label: '10Ω' } : c,
+      ),
+    };
+    expect(gradeCircuitBuildTask(reqTask, wrongReqPage).correct).toBe(false);
+
+    // 4. Switching tasks (t = 0- and t = 0+) on a simple Vs - R - C network
+    const rcNetlist = {
+      id: 'test-rc-sw',
+      title: 'Test RC',
+      mode: 'dc' as const,
+      nodes: [
+        { id: '1', label: 'v₁', x: 100, y: 80 },
+        { id: '2', label: 'v₂', x: 300, y: 80 },
+        { id: '0', label: 'GND', x: 300, y: 240, isGround: true },
+      ],
+      branches: [
+        { id: 'vs', label: 'V_s', type: 'V' as const, fromNode: '1', toNode: '0', value: 12 },
+        { id: 'r1', label: 'R₁', type: 'R' as const, fromNode: '1', toNode: '2', value: 4 },
+        { id: 'c1', label: 'C₁', type: 'C' as const, fromNode: '2', toNode: '0', value: 0.05 },
+      ],
+    };
+
+    const t0mTask = buildSwitchingTask({
+      stage: 't0-minus',
+      baseNetlist: rcNetlist,
+      stageNetlist: rcNetlist,
+    });
+    expect(gradeCircuitBuildTask(t0mTask, t0mTask.starterPage).correct).toBe(false);
+    const solvedT0mPage: ScratchPageData = {
+      ...t0mTask.starterPage,
+      components: t0mTask.starterPage.components.filter((c) => c.kind !== 'capacitor'),
+    };
+    expect(gradeCircuitBuildTask(t0mTask, solvedT0mPage).correct).toBe(true);
+
+    const t0pTask = buildSwitchingTask({
+      stage: 't0-plus',
+      baseNetlist: rcNetlist,
+      stageNetlist: rcNetlist,
+      capacitorVoltages: { c1: 12 },
+    });
+    const expCap = t0pTask.switchingExpectations!.find((e) => e.originalKind === 'C')!;
+    const vCapHeld: PlacedComponent = {
+      id: 'v-held-c1',
+      kind: 'vsource',
+      x: Math.round((expCap.termA.x + expCap.termB.x) / 2),
+      y: Math.round((expCap.termA.y + expCap.termB.y) / 2),
+      rotation: 0,
+      label: '12V',
+    };
+    const vHeldTerms = getComponentTerminals(vCapHeld);
+    // Match + (vHeldTerms[0]) with expCap.termA
+    const needFlip =
+      Math.hypot(vHeldTerms[0].x - expCap.termB.x, vHeldTerms[0].y - expCap.termB.y) <
+      Math.hypot(vHeldTerms[0].x - expCap.termA.x, vHeldTerms[0].y - expCap.termA.y);
+    const finalVCap: PlacedComponent = needFlip ? { ...vCapHeld, rotation: 180 } : vCapHeld;
+    const fTerms = getComponentTerminals(finalVCap);
+    const solvedT0pPage: ScratchPageData = {
+      strokes: [],
+      components: [
+        ...t0pTask.starterPage.components.filter((c) => c.kind !== 'capacitor'),
+        finalVCap,
+      ],
+      wires: [
+        ...(t0pTask.starterPage.wires ?? []),
+        { id: 'wc1', points: [fTerms[0], expCap.termA] },
+        { id: 'wc2', points: [fTerms[1], expCap.termB] },
+      ],
+    };
+    expect(gradeCircuitBuildTask(t0pTask, solvedT0pPage).correct).toBe(true);
+
+    // 5. Exam grading integration with vs without circuitAnswers
+    const exam = generateExam('midterm');
+    const perfectAnswers: Record<string, Record<string, string>> = {};
+    for (const q of exam.questions) {
+      perfectAnswers[q.id] = {};
+      for (const f of q.fields) {
+        perfectAnswers[q.id][f.id] = String(f.expected);
+      }
+    }
+    const compatReport = gradeExam(exam, perfectAnswers, 300);
+    expect(compatReport.percent).toBe(100);
+
+    const hasCircuitTask = exam.questions.some((q) => Boolean(q.circuitBuildTask));
+    expect(hasCircuitTask).toBe(true);
+    const withEmptyCircuits = gradeExam(exam, perfectAnswers, 300, {});
+    const gradedCircuitQ = withEmptyCircuits.questionGrades.find((g) => g.circuitGrade);
+    expect(gradedCircuitQ?.circuitGrade?.correct).toBe(false);
+    expect(withEmptyCircuits.earnedPoints).toBeLessThan(exam.totalPoints);
+  });
+
+  it('orders multi-step generator questions in logical dependency order', () => {
+    const ladder = generateMod2ResistiveProblem(false, 'vdr-ladder', 2);
+    expect(ladder.intermediateFields?.map((f) => f.id)).toEqual(['req']);
+    expect(ladder.targetLabel).toBe('v_o');
+
+    const mt16 = generateMod2ResistiveProblem(false, 'midterm16-vccs', 3);
+    const mt16Solved = solveCircuit(mt16.netlist);
+    expect(mt16.intermediateFields?.map((f) => f.id)).toEqual(['vo']);
+    expect(mt16.targetLabel).toBe('v_x');
+    expect(mt16.expectedAnswer).toBeCloseTo(mt16Solved.branches['r2'].voltage.re, 4);
+
+    const vcvs = generateMod2ResistiveProblem(false, 'vcvs-loop', 3);
+    const vcvsSolved = solveCircuit(vcvs.netlist);
+    expect(vcvs.intermediateFields?.map((f) => f.id)).toEqual(['io']);
+    expect(vcvs.targetLabel).toBe('v_x');
+    expect(vcvs.expectedAnswer).toBeCloseTo(vcvsSolved.branches['r1'].voltage.re, 4);
+
+    const mt24Nodal = generateMod3Problem('nodal-midterm24-q2', false, 5);
+    expect(mt24Nodal.equationSteps.map((s) => s.id)).toEqual(['src4', 'kcl1', 'ccvs2', 'kcl3']);
+
+    const rightSuper = generateMod3Problem('nodal-supernode-right', false, 3);
+    expect(rightSuper.equationSteps.map((s) => s.id)).toEqual(['aux', 'superkcl', 'kcl1']);
+
+    const stackedMesh = generateMod3Problem('mesh-2d-stacked', false, 4);
+    expect(stackedMesh.equationSteps.map((s) => s.id)).toEqual(['aux', 'superkvl', 'kvl1']);
+
+    const final24Mesh = generateMod3Problem('mesh-final24-q1', false, 5);
+    expect(final24Mesh.equationSteps.map((s) => s.id)).toEqual(['aux', 'superkvl', 'kvl1', 'ext4']);
+  });
+
+  it('keeps practice hints and equation format demos generic without leaking answers', () => {
+    const mod3Scenarios: Mod3ScenarioType[] = [
+      'nodal-1node',
+      'nodal-standard',
+      'nodal-grounded-v',
+      'nodal-3node-dep',
+      'nodal-midterm24-q2',
+      'nodal-honours-dual-dep',
+      'nodal-supernode-2node',
+      'nodal-supernode',
+      'nodal-supernode-right',
+      'nodal-supernode-bridge',
+      'nodal-dep-supernode',
+      'assign2-coupled-supernode',
+      'beyond-extended-supernode',
+      'mesh-2mesh-basic',
+      'mesh-2mesh-supermesh',
+      'mesh-supermesh',
+      'mesh-2d-stacked',
+      'mesh-dep-supermesh',
+      'mesh-final24-q1',
+      'mesh-honours-2x2',
+    ];
+
+    for (const scen of mod3Scenarios) {
+      const p = generateMod3Problem(scen, false, 3);
+      for (const step of p.equationSteps) {
+        expect(step.placeholder.startsWith('Syntax example:')).toBe(true);
+        expect(step.placeholder).not.toContain(step.acceptedEquations[0]);
+        expect(step.placeholder).not.toMatch(/\b(R[1-8]|Vs|Is)\b/);
+        expect(step.hintTex).not.toMatch(/\b[vi]_[1-4]\b/);
+        expect(step.hintTex).not.toMatch(/\bR_[1-8]\b/);
+        expect(step.hintTex).not.toMatch(/V_\{s[12]\}/);
+      }
+    }
+
+    for (const subj of ['nodal-standard', 'nodal-supernode', 'mesh-supermesh']) {
+      const anim = buildAnimatedSimplification('mod3', subj);
+      expect(anim.frames.length).toBeGreaterThanOrEqual(3);
+      for (const frame of anim.frames.slice(1, -1)) {
+        expect((frame.equationTex ?? '').trim().length).toBeGreaterThan(0);
+      }
+    }
+
+    const mod2Topos: Mod2Topology[] = [
+      'vdr-basic',
+      'cdr-basic',
+      'vdr-ladder',
+      'midterm16-vccs',
+      'midterm24-hbridge',
+      'vccs-node',
+      'cccs-bridge',
+      'vcvs-loop',
+      'assign1-dual-source',
+      'beyond-coupled',
+    ];
+
+    for (const topo of mod2Topos) {
+      for (const rev of [false, true]) {
+        const d = generateMod2ResistiveProblem(rev, topo, 3);
+        expect(d.hintFormula.trim().length).toBeGreaterThan(0);
+        expect(d.hintFormula).not.toMatch(/R_4|I_6|V_\{10\}|v_A|v_3 - v_2|i_a \+ \\beta i_a/);
+      }
+    }
+
+    const m2MeterGuide = generateGuidedLessonExercise('mod2', 'metering', 1);
+    for (const st of m2MeterGuide.steps) {
+      expect(st.hint).not.toMatch(/12 ×|\(10 × 40\)/);
+    }
+
+    const m2CircuitsGuide = generateGuidedLessonExercise('mod2', 'circuits', 1);
+    for (const st of m2CircuitsGuide.steps) {
+      expect(st.hint).not.toMatch(/\(6 × 12\)|× 4 \/ \(4 \+ 4\)/);
+    }
+
+    const m3Sample = generateMod3Problem('nodal-standard', false, 1);
+    const m3Guide = generateGuidedLessonExercise('mod3', 'nodal-standard', 1);
+    for (const st of m3Guide.steps) {
+      expect(st.hint).not.toContain(m3Sample.equationSteps[0].acceptedEquations[0]);
+      expect(st.prompt).not.toContain('v1/');
+    }
+  });
+
+  it('grades all 54 Module 5 & 6 switching tasks accurately including stub-erased wires, Wire stamps, 0V/0A shorthands, and label parsing', () => {
+    const solveTaskIdeal = (
+      task: ReturnType<typeof buildSwitchingTask>,
+      extraComps: PlacedComponent[] = [],
+      extraWires: ScratchPageData['wires'] = [],
+    ): ScratchPageData => {
+      const kept = task.starterPage.components.filter(
+        (c) => c.kind !== 'capacitor' && c.kind !== 'inductor' && c.kind !== 'switch',
+      );
+      const addedWires: NonNullable<ScratchPageData['wires']> = [...(extraWires ?? [])];
+      const addedComps: PlacedComponent[] = [...extraComps];
+
+      for (const exp of task.switchingExpectations ?? []) {
+        if (exp.expectedRole === 'short') {
+          addedWires.push({ id: `sol-${exp.branchId}`, points: [exp.termA, exp.termB] });
+        } else if (exp.expectedRole === 'vsource' || exp.expectedRole === 'isource') {
+          const mx = Math.round((exp.termA.x + exp.termB.x) / 2);
+          const my = Math.round((exp.termA.y + exp.termB.y) / 2);
+          const val = exp.expectedValue ?? 0;
+          const isHoriz = Math.abs(exp.termB.x - exp.termA.x) >= Math.abs(exp.termB.y - exp.termA.y);
+          const baseRot: 0 | 90 | 180 | 270 = isHoriz ? 0 : 90;
+          let comp: PlacedComponent = {
+            id: `sol-c-${exp.branchId}`,
+            kind: exp.expectedRole,
+            x: mx,
+            y: my,
+            rotation: baseRot,
+            label: `${val}${exp.expectedRole === 'vsource' ? 'V' : 'A'}`,
+          };
+          let terms = getComponentTerminals(comp);
+          if (
+            Math.hypot(terms[0].x - exp.termB.x, terms[0].y - exp.termB.y) <
+            Math.hypot(terms[0].x - exp.termA.x, terms[0].y - exp.termA.y)
+          ) {
+            comp = { ...comp, rotation: (((baseRot + 180) % 360) as 0 | 90 | 180 | 270) };
+            terms = getComponentTerminals(comp);
+          }
+          addedComps.push(comp);
+          addedWires.push({ id: `sol-wa-${exp.branchId}`, points: [terms[0], exp.termA] });
+          addedWires.push({ id: `sol-wb-${exp.branchId}`, points: [terms[1], exp.termB] });
+        }
+      }
+
+      return {
+        strokes: [],
+        components: [...kept, ...addedComps],
+        wires: [...(task.starterPage.wires ?? []), ...addedWires],
+      };
+    };
+
+    // 1. Exhaustively validate all 54 Module 5 & Module 6 switching tasks
+    for (const kind of ['lc-basic', 'assign7-multi-storage'] as const) {
+      for (const tier of [1, 2, 3, 4, 5, 6] as DifficultyTier[]) {
+        const p = generateMod5InitCondProblem(false, tier, kind);
+        const n0m = p.buildNetlistForStage('t0-minus');
+        const n0p = p.buildNetlistForStage('t0-plus');
+        const nInf = p.buildNetlistForStage('t-inf');
+
+        const t0m = buildSwitchingTask({ stage: 't0-minus', baseNetlist: n0m, stageNetlist: n0m });
+        expect(gradeCircuitBuildTask(t0m, solveTaskIdeal(t0m))).toMatchObject({ correct: true });
+
+        const capV: Record<string, number> = { c1: p.vC10Minus };
+        if (kind === 'assign7-multi-storage') capV.c2 = p.vC20Minus;
+        const t0p = buildSwitchingTask({
+          stage: 't0-plus',
+          baseNetlist: n0m,
+          stageNetlist: n0p,
+          capacitorVoltages: capV,
+          inductorCurrents: { l1: p.iL0Minus },
+        });
+        expect(gradeCircuitBuildTask(t0p, solveTaskIdeal(t0p))).toMatchObject({ correct: true });
+
+        if (kind === 'assign7-multi-storage') {
+          const tInf = buildSwitchingTask({ stage: 't-inf', baseNetlist: n0m, stageNetlist: nInf });
+          expect(gradeCircuitBuildTask(tInf, solveTaskIdeal(tInf))).toMatchObject({ correct: true });
+        }
+      }
+    }
+
+    for (const kind of ['RC', 'RL'] as const) {
+      for (const tier of [1, 2, 3, 4, 5, 6] as DifficultyTier[]) {
+        const p = generateMod6TransientProblem(kind, false, tier);
+        const n0m = p.buildNetlistForStage('t0-minus');
+        const nInf = p.buildNetlistForStage('t-inf');
+
+        const t0m = buildSwitchingTask({ stage: 't0-minus', baseNetlist: n0m, stageNetlist: n0m });
+        expect(gradeCircuitBuildTask(t0m, solveTaskIdeal(t0m))).toMatchObject({ correct: true });
+
+        const tInf = buildSwitchingTask({ stage: 't-inf', baseNetlist: n0m, stageNetlist: nInf });
+        expect(gradeCircuitBuildTask(tInf, solveTaskIdeal(tInf))).toMatchObject({ correct: true });
+      }
+    }
+
+    // 2. Exact screenshot scenario (Mod5 lc-basic Tier 1 t0-minus):
+    //    erasing switch/L/C + stub wires and drawing continuous wires must pass
+    const t1Prob = generateMod5InitCondProblem(false, 1, 'lc-basic');
+    const t1Net0 = t1Prob.buildNetlistForStage('t0-minus');
+    const t1Task = buildSwitchingTask({ stage: 't0-minus', baseNetlist: t1Net0, stageNetlist: t1Net0 });
+    const t1Kept = t1Task.starterPage.components.filter(
+      (c) => c.kind !== 'switch' && c.kind !== 'inductor' && c.kind !== 'capacitor',
+    );
+    const t1L = t1Task.switchingExpectations!.find((e) => e.branchId === 'l1')!;
+    const t1Sw = t1Task.switchingExpectations!.find((e) => e.branchId === 'sw')!;
+    const t1C = t1Task.switchingExpectations!.find((e) => e.branchId === 'c1')!;
+    const t1Vs = t1Kept.find((c) => c.kind === 'vsource')!;
+    const t1Gnd = t1Kept.find((c) => c.kind === 'ground')!;
+    const vsBot = getComponentTerminals(t1Vs)[1];
+    const gndPt = { x: t1Gnd.x, y: t1Gnd.y };
+
+    // Remove left-bottom stub wires imp-w-3, imp-w-5, imp-w-6 and draw one clean L-wire
+    const cleanLeftLWirePage: ScratchPageData = {
+      strokes: [],
+      components: t1Kept,
+      wires: [
+        ...(t1Task.starterPage.wires ?? []).filter(
+          (w) => !['imp-w-3', 'imp-w-5', 'imp-w-6'].includes(w.id),
+        ),
+        { id: 'clean-l', points: [vsBot, { x: vsBot.x, y: gndPt.y }, gndPt] },
+        { id: 'short-l1', points: [t1L.termA, t1L.termB] },
+      ],
+    };
+    expect(gradeCircuitBuildTask(t1Task, cleanLeftLWirePage).correct).toBe(true);
+
+    // Alternate left routing outside original switch coordinates also passes
+    const altRoutePage: ScratchPageData = {
+      strokes: [],
+      components: t1Kept,
+      wires: [
+        ...(t1Task.starterPage.wires ?? []).filter(
+          (w) => !['imp-w-3', 'imp-w-5', 'imp-w-6'].includes(w.id),
+        ),
+        {
+          id: 'alt-l',
+          points: [
+            vsBot,
+            { x: vsBot.x - GRID_SIZE, y: vsBot.y },
+            { x: vsBot.x - GRID_SIZE, y: gndPt.y },
+            gndPt,
+          ],
+        },
+        { id: 'short-l1', points: [t1L.termA, t1L.termB] },
+      ],
+    };
+    expect(gradeCircuitBuildTask(t1Task, altRoutePage).correct).toBe(true);
+
+    // Also erasing C1's dangling stub wires (imp-w-17, imp-w-18) still passes
+    const c1Mid = { x: (t1C.termA.x + t1C.termB.x) / 2, y: (t1C.termA.y + t1C.termB.y) / 2 };
+    const noCStubsPage: ScratchPageData = {
+      ...cleanLeftLWirePage,
+      wires: (cleanLeftLWirePage.wires ?? []).filter(
+        (w) => !['imp-w-17', 'imp-w-18'].includes(w.id),
+      ),
+    };
+    expect(gradeCircuitBuildTask(t1Task, noCStubsPage).correct).toBe(true);
+
+    // Using Wire Segment stamps (including T-junction onto a Wire stamp) passes
+    const wireStampPage: ScratchPageData = {
+      strokes: [],
+      components: [
+        ...t1Kept,
+        {
+          id: 'ws-sw',
+          kind: 'wire',
+          x: Math.round((t1Sw.termA.x + t1Sw.termB.x) / 2),
+          y: Math.round((t1Sw.termA.y + t1Sw.termB.y) / 2),
+          rotation: 90,
+          label: '',
+        },
+        {
+          id: 'ws-l1',
+          kind: 'wire',
+          x: Math.round((t1L.termA.x + t1L.termB.x) / 2),
+          y: Math.round((t1L.termA.y + t1L.termB.y) / 2),
+          rotation: 90,
+          label: '',
+        },
+      ],
+      wires: t1Task.starterPage.wires ?? [],
+    };
+    expect(gradeCircuitBuildTask(t1Task, wireStampPage).correct).toBe(true);
+
+    // Bridging C1 with a wire fails on T1 and on T6 (where C1 || L)
+    const shortedC1T1: ScratchPageData = {
+      ...cleanLeftLWirePage,
+      wires: [...(cleanLeftLWirePage.wires ?? []), { id: 'bad-c1', points: [t1C.termA, t1C.termB] }],
+    };
+    const shortedC1Res = gradeCircuitBuildTask(t1Task, shortedC1T1);
+    expect(shortedC1Res.correct).toBe(false);
+    expect(shortedC1Res.details.join(' ')).toMatch(/OPEN CIRCUIT/);
+
+    const t6Prob = generateMod5InitCondProblem(false, 6, 'lc-basic');
+    const t6Net0 = t6Prob.buildNetlistForStage('t0-minus');
+    const t6Task = buildSwitchingTask({ stage: 't0-minus', baseNetlist: t6Net0, stageNetlist: t6Net0 });
+    const t6Ideal = solveTaskIdeal(t6Task);
+    const t6C1 = t6Task.switchingExpectations!.find((e) => e.branchId === 'c1')!;
+    const t6BadC1: ScratchPageData = {
+      ...t6Ideal,
+      wires: [...(t6Ideal.wires ?? []), { id: 'bad-t6-c1', points: [t6C1.termA, t6C1.termB] }],
+    };
+    expect(gradeCircuitBuildTask(t6Task, t6BadC1).correct).toBe(false);
+
+    // Leaving switch open, deleting backbone wire, or shorting R1 fails
+    const openSwPage: ScratchPageData = {
+      strokes: [],
+      components: t1Kept,
+      wires: [
+        ...(t1Task.starterPage.wires ?? []),
+        { id: 'short-l1', points: [t1L.termA, t1L.termB] },
+      ],
+    };
+    expect(gradeCircuitBuildTask(t1Task, openSwPage).correct).toBe(false);
+
+    const missingBackboneWire: ScratchPageData = {
+      ...cleanLeftLWirePage,
+      wires: (cleanLeftLWirePage.wires ?? []).filter((w) => w.id !== 'imp-w-8'),
+    };
+    expect(gradeCircuitBuildTask(t1Task, missingBackboneWire).correct).toBe(false);
+
+    const t1R1 = t1Kept.find((c) => c.kind === 'resistor' && c.label.includes('R₁'))!;
+    const r1Terms = getComponentTerminals(t1R1);
+    const shortedR1: ScratchPageData = {
+      ...cleanLeftLWirePage,
+      wires: [...(cleanLeftLWirePage.wires ?? []), { id: 'short-r1', points: [r1Terms[0], r1Terms[1]] }],
+    };
+    expect(gradeCircuitBuildTask(t1Task, shortedR1).correct).toBe(false);
+    expect(c1Mid.x).toBeGreaterThan(0);
+
+    // 3. t = 0+ edge cases: locked source cannot spoof replacement, 0V/0A shorthands, stray part rejection
+    const t6Net0p = t6Prob.buildNetlistForStage('t0-plus');
+    const t6Task0p = buildSwitchingTask({
+      stage: 't0-plus',
+      baseNetlist: t6Net0,
+      stageNetlist: t6Net0p,
+      capacitorVoltages: { c1: t6Prob.vC10Minus },
+      inductorCurrents: { l1: t6Prob.iL0Minus },
+    });
+    const t6C10p = t6Task0p.switchingExpectations!.find((e) => e.branchId === 'c1')!;
+    const t6L10p = t6Task0p.switchingExpectations!.find((e) => e.branchId === 'l1')!;
+    expect(Math.abs(t6C10p.expectedValue ?? 999)).toBeLessThan(0.05);
+    // 0V capacitor replaced by short wire at t0+ passes when L has proper current source
+    const t6With0VWire = solveTaskIdeal({
+      ...t6Task0p,
+      switchingExpectations: t6Task0p.switchingExpectations!.map((e) =>
+        e.branchId === 'c1' ? { ...e, expectedRole: 'short' } : e,
+      ),
+    });
+    expect(gradeCircuitBuildTask(t6Task0p, t6With0VWire).correct).toBe(true);
+
+    // Mod5 multi-storage T2 has i_L(0-) = 0 -> leaving L open at t0+ passes
+    const m5MultiT2 = generateMod5InitCondProblem(false, 2, 'assign7-multi-storage');
+    const m5MultiTask0p = buildSwitchingTask({
+      stage: 't0-plus',
+      baseNetlist: m5MultiT2.buildNetlistForStage('t0-minus'),
+      stageNetlist: m5MultiT2.buildNetlistForStage('t0-plus'),
+      capacitorVoltages: { c1: m5MultiT2.vC10Minus, c2: m5MultiT2.vC20Minus },
+      inductorCurrents: { l1: m5MultiT2.iL0Minus },
+    });
+    const m5MultiWith0AOpen = solveTaskIdeal({
+      ...m5MultiTask0p,
+      switchingExpectations: m5MultiTask0p.switchingExpectations!.map((e) =>
+        e.branchId === 'l1' ? { ...e, expectedRole: 'open' } : e,
+      ),
+    });
+    expect(gradeCircuitBuildTask(m5MultiTask0p, m5MultiWith0AOpen).correct).toBe(true);
+
+    // Parallel locked vsource across same nodes must NOT satisfy missing replacement vsource
+    const parallelVsNet: CircuitNetlist = {
+      id: 'par-vs-c',
+      title: 'Parallel Vs C',
+      mode: 'dc',
+      nodes: [
+        { id: '1', label: 'v₁', x: 100, y: 80 },
+        { id: '0', label: 'GND', x: 250, y: 240, isGround: true },
+      ],
+      branches: [
+        { id: 'vs', label: 'Vs', type: 'V', fromNode: '1', toNode: '0', value: 12 },
+        {
+          id: 'c1',
+          label: 'C₁',
+          type: 'C',
+          fromNode: '1',
+          toNode: '0',
+          value: 0.05,
+          waypoints: [
+            { x: 250, y: 80 },
+            { x: 250, y: 240 },
+          ],
+        },
+      ],
+    };
+    const parTask0p = buildSwitchingTask({
+      stage: 't0-plus',
+      baseNetlist: parallelVsNet,
+      stageNetlist: parallelVsNet,
+      capacitorVoltages: { c1: 12 },
+    });
+    const missingC1Replacement: ScratchPageData = {
+      strokes: [],
+      components: parTask0p.starterPage.components.filter((c) => c.kind !== 'capacitor'),
+      wires: parTask0p.starterPage.wires ?? [],
+    };
+    expect(gradeCircuitBuildTask(parTask0p, missingC1Replacement).correct).toBe(false);
+
+    // Extra stray unlocked resistor fails
+    const strayCompPage = solveTaskIdeal(t6Task0p, [
+      { id: 'stray-r', kind: 'resistor', x: 48, y: 48, rotation: 0, label: '10Ω' },
+    ]);
+    expect(gradeCircuitBuildTask(t6Task0p, strayCompPage).correct).toBe(false);
+    expect(t6L10p.expectedRole).toBe('isource');
+
+    // 4. parseEngineeringNumericValue edge cases
+    for (const bare of ['R1', 'Vs1', 'Vs2', 'Is1', 'V_C1(0+)', 'R_Th']) {
+      expect(parseEngineeringNumericValue(bare)).toBeNull();
+    }
+    expect(parseEngineeringNumericValue('Vs2 12V')).toBe(12);
+    expect(parseEngineeringNumericValue('V_C1(0+) 12V')).toBe(12);
+    expect(parseEngineeringNumericValue('I_L(0+) 2A')).toBe(2);
+    expect(parseEngineeringNumericValue('R_Th = -4Ω')).toBe(-4);
+    expect(parseEngineeringNumericValue('1.5 kΩ')).toBe(1500);
+    expect(parseEngineeringNumericValue('100mA')).toBeCloseTo(0.1, 9);
+    expect(parseEngineeringNumericValue('4 ohm')).toBe(4);
+    expect(parseEngineeringNumericValue('1/2 V')).toBeCloseTo(0.5, 9);
+
+    // 5. Passive Norton (I_sc = 0): resistor-only equivalent passes
+    const passiveNortonTask = buildTwoTerminalTask({
+      kind: 'norton',
+      expectedIsc: 0,
+      expectedRth: 6,
+    });
+    const rNPassive: PlacedComponent = {
+      id: 'rn-passive',
+      kind: 'resistor',
+      x: GRID_SIZE * 11,
+      y: GRID_SIZE * 6,
+      rotation: 90,
+      label: '6Ω',
+    };
+    const rNPassiveTerms = getComponentTerminals(rNPassive);
+    const passiveNortonPage: ScratchPageData = {
+      strokes: [],
+      components: [...passiveNortonTask.starterPage.components, rNPassive],
+      wires: [
+        ...(passiveNortonTask.starterPage.wires ?? []),
+        { id: 'pn-w1', points: [rNPassiveTerms[0], { x: GRID_SIZE * 15, y: GRID_SIZE * 4 }] },
+        { id: 'pn-w2', points: [rNPassiveTerms[1], { x: GRID_SIZE * 15, y: GRID_SIZE * 9 }] },
+      ],
+    };
+    expect(gradeCircuitBuildTask(passiveNortonTask, passiveNortonPage).correct).toBe(true);
   });
 });

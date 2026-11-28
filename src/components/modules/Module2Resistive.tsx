@@ -1,6 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, CheckCircle2, Gauge, RefreshCw, XCircle } from 'lucide-react';
 import {
+  buildTwoTerminalTask,
+  gradeCircuitBuildTask,
+  type CircuitGradeResult,
+} from '../../engine/circuitBuilderGrader';
+import {
   buildMod2MeteringNetlist,
   generateMod2ResistiveProblem,
   type Mod2ResistiveDrill,
@@ -12,11 +17,15 @@ import {
   isNumericClose,
   pickNaturalVariety,
 } from '../../engine/curriculum';
+import type { ScratchPageData } from '../../engine/scratchpadStore';
 import { solveCircuit } from '../../engine/solver';
+import { CircuitBuilderCanvas } from '../common/CircuitBuilderCanvas';
+import { EngText } from '../common/EngText';
+import { LyryxStepper, type LyryxStepDef } from '../common/LyryxStepper';
+import { MathTex } from '../common/MathTex';
 import type { ModuleTrainerProps } from '../common/ModuleProps';
 import { CircuitSchematicSVG } from '../schematic/CircuitSchematicSVG';
 import { TellegenBalanceBar } from '../schematic/TellegenBalanceBar';
-import { MathTex } from '../common/MathTex';
 
 export const Module2Resistive: React.FC<ModuleTrainerProps> = ({
   drillTrigger,
@@ -34,11 +43,18 @@ export const Module2Resistive: React.FC<ModuleTrainerProps> = ({
     generateMod2ResistiveProblem(pickNaturalVariety(tier), undefined, tier),
   );
   const [interInputs, setInterInputs] = useState<Record<string, string>>({});
-  const [interResults, setInterResults] = useState<Record<string, boolean>>({});
   const [answerInput, setAnswerInput] = useState('');
   const [showHint, setShowHint] = useState(false);
   const [feedback, setFeedback] = useState<{ checked: boolean; correct: boolean } | null>(null);
 
+  // Lyryx step states for Circuits mode
+  const [stepIdx, setStepIdx] = useState(0);
+  const [stepOutcomes, setStepOutcomes] = useState<Record<number, 'passed' | 'revealed'>>({});
+  const [stepMistakes, setStepMistakes] = useState<Record<number, number>>({});
+  const [stepError, setStepError] = useState<string | null>(null);
+  const [reqGrade, setReqGrade] = useState<CircuitGradeResult | null>(null);
+
+  // Metering Lab states
   const [meterType, setMeterType] = useState<'voltmeter' | 'ammeter'>('voltmeter');
   const [VsMeter, setVsMeter] = useState(12);
   const [R1Meter, setR1Meter] = useState(10000);
@@ -49,11 +65,13 @@ export const Module2Resistive: React.FC<ModuleTrainerProps> = ({
   const [raOption, setRaOption] = useState<number>(10);
   const [meterIdealInput, setMeterIdealInput] = useState('');
   const [meterChallengeInput, setMeterChallengeInput] = useState('');
+  const [meterStepIdx, setMeterStepIdx] = useState(0);
+  const [meterOutcomes, setMeterOutcomes] = useState<Record<number, 'passed' | 'revealed'>>({});
+  const [meterMistakes, setMeterMistakes] = useState<Record<number, number>>({});
+  const [meterError, setMeterError] = useState<string | null>(null);
   const [meterFeedback, setMeterFeedback] = useState<{
     checked: boolean;
     correct: boolean;
-    idealCorrect: boolean;
-    loadedCorrect: boolean;
   } | null>(null);
 
   const meteringTier = getDifficultyTier(subStreaks['metering'] ?? 0);
@@ -67,10 +85,14 @@ export const Module2Resistive: React.FC<ModuleTrainerProps> = ({
       ),
     );
     setInterInputs({});
-    setInterResults({});
     setAnswerInput('');
     setShowHint(false);
     setFeedback(null);
+    setStepIdx(0);
+    setStepOutcomes({});
+    setStepMistakes({});
+    setStepError(null);
+    setReqGrade(null);
   };
 
   useEffect(() => {
@@ -87,12 +109,43 @@ export const Module2Resistive: React.FC<ModuleTrainerProps> = ({
       setMeterType(Math.random() < 0.5 ? 'voltmeter' : 'ammeter');
       setMeterIdealInput('');
       setMeterChallengeInput('');
+      setMeterStepIdx(0);
+      setMeterOutcomes({});
+      setMeterMistakes({});
+      setMeterError(null);
       setMeterFeedback(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [drillTrigger, subMode]);
 
   const solved = useMemo(() => solveCircuit(drill.netlist), [drill]);
+
+  // For pure-resistive single-source non-reverse drills, include an Equivalent Resistance R_eq Circuit Builder step
+  const reqTask = useMemo(() => {
+    if (drill.reverseSolve) return null;
+    const hasDep = drill.netlist.branches.some(
+      (b) => b.type === 'VCVS' || b.type === 'CCVS' || b.type === 'VCCS' || b.type === 'CCCS',
+    );
+    const indep = drill.netlist.branches.filter((b) => b.type === 'V' || b.type === 'I');
+    if (hasDep || indep.length !== 1) return null;
+    const bSol = solved.branches[indep[0].id];
+    if (!bSol || Math.abs(bSol.current.re) < 1e-6) return null;
+    const rEq = Math.abs(bSol.voltage.re / bSol.current.re);
+    if (!Number.isFinite(rEq) || rEq < 0.01) return null;
+    return buildTwoTerminalTask({
+      kind: 'resistive-eq',
+      title: `Simplify Network to Equivalent Resistance R_eq seen by ${indep[0].label}`,
+      expectedRth: Math.round(rEq * 1000) / 1000,
+    });
+  }, [drill, solved]);
+
+  const [reqPage, setReqPage] = useState<ScratchPageData>(
+    () => reqTask?.starterPage ?? { strokes: [], components: [], wires: [] },
+  );
+
+  useEffect(() => {
+    if (reqTask) setReqPage(reqTask.starterPage);
+  }, [reqTask]);
 
   const meteringData = useMemo(() => {
     const scale = meterType === 'voltmeter' ? 1 : 0.001;
@@ -115,52 +168,280 @@ export const Module2Resistive: React.FC<ModuleTrainerProps> = ({
 
   const meteringSolved = useMemo(() => solveCircuit(meteringData.netlist), [meteringData.netlist]);
 
-  const handleSubmitCircuit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (feedback) return;
-
-    const fields = !drill.reverseSolve ? drill.intermediateFields ?? [] : [];
-    const nextInterResults: Record<string, boolean> = {};
-    for (const f of fields) {
-      const raw = interInputs[f.id] ?? '';
-      const val = Number(raw);
-      if (raw.trim() === '' || Number.isNaN(val)) return;
-      nextInterResults[f.id] = isNumericClose(val, f.expected, 0.04, 0.1);
-    }
-
-    const num = Number(answerInput);
-    if (Number.isNaN(num) || answerInput.trim() === '') return;
-    const finalOk = isNumericClose(num, drill.expectedAnswer, 0.035, 0.08);
-    const allInterOk = Object.values(nextInterResults).every(Boolean);
-    const correct = finalOk && allInterOk;
-    setInterResults(nextInterResults);
-    setFeedback({ checked: true, correct });
-    onRecordAttempt('circuits', correct);
+  const recordStepMiss = (idx: number, msg: string | null) => {
+    setStepMistakes((m) => ({ ...m, [idx]: (m[idx] ?? 0) + 1 }));
+    setStepError(msg);
   };
 
-  const handleSubmitMeter = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (meterFeedback) return;
-    const idealNum = Number(meterIdealInput);
-    const loadedNum = Number(meterChallengeInput);
-    if (
-      Number.isNaN(idealNum) ||
-      Number.isNaN(loadedNum) ||
-      meterIdealInput.trim() === '' ||
-      meterChallengeInput.trim() === ''
-    ) {
-      return;
+  const advanceStep = (idx: number, outcome: 'passed' | 'revealed', total: number) => {
+    const next = { ...stepOutcomes, [idx]: outcome };
+    setStepOutcomes(next);
+    setStepError(null);
+    if (idx + 1 >= total) {
+      setStepIdx(total);
+      const anyRevealed = Object.values(next).some((o) => o === 'revealed');
+      const totalMisses = Object.values(stepMistakes).reduce((a, b) => a + b, 0);
+      const correct = !anyRevealed && totalMisses <= 2;
+      setFeedback({ checked: true, correct });
+      onRecordAttempt('circuits', correct);
+    } else {
+      setStepIdx(idx + 1);
     }
-    const idealCorrect = isNumericClose(idealNum, meteringData.idealReading, 0.035, 0.08);
-    const loadedCorrect = isNumericClose(loadedNum, meteringData.actualReading, 0.035, 0.08);
-    const correct = idealCorrect && loadedCorrect;
-    setMeterFeedback({ checked: true, correct, idealCorrect, loadedCorrect });
-    onRecordAttempt('metering', correct);
   };
+
+  const buildCircuitSteps = (): LyryxStepDef[] => {
+    const interFields = !drill.reverseSolve ? drill.intermediateFields ?? [] : [];
+    const hasReqStep = Boolean(reqTask);
+    const total = (hasReqStep ? 1 : 0) + interFields.length + 1;
+
+    const statusOf = (idx: number): LyryxStepDef['status'] => {
+      if (stepOutcomes[idx]) return stepOutcomes[idx];
+      if (idx === stepIdx && !feedback) return 'active';
+      return 'locked';
+    };
+
+    const steps: LyryxStepDef[] = [];
+
+    interFields.forEach((f, i) => {
+      const idx = i;
+      const val = interInputs[f.id] ?? '';
+      steps.push({
+        id: `inter-${f.id}`,
+        title: `Compute Intermediate ${f.label}`,
+        status: statusOf(idx),
+        summary: `${formatCleanNumber(f.expected, 2)} ${f.unit}`,
+        errorMessage: stepIdx === idx ? stepError : null,
+        renderBody: () => (
+          <div>
+            <label className="block text-xs font-bold mb-1">
+              <EngText text={`${f.label} (${f.unit})`} />
+            </label>
+            <input
+              type="number"
+              step="any"
+              disabled={statusOf(idx) !== 'active'}
+              value={val}
+              onChange={(e) => setInterInputs((prev) => ({ ...prev, [f.id]: e.target.value }))}
+              placeholder={f.unit}
+              className="w-full px-2.5 py-1.5 rounded-lg border-[1.5px] skewl-surface-soft text-xs font-mono-eng tabular-nums"
+            />
+          </div>
+        ),
+        onCheck: () => {
+          const num = Number(val);
+          if (!val.trim() || Number.isNaN(num)) {
+            recordStepMiss(idx, 'Enter a valid numeric value.');
+            return;
+          }
+          if (isNumericClose(num, f.expected, 0.04, 0.1)) advanceStep(idx, 'passed', total);
+          else recordStepMiss(idx, `Recheck KCL/divider for ${f.label}.`);
+        },
+        onRevealAndContinue: () => {
+          setInterInputs((p) => ({ ...p, [f.id]: String(formatCleanNumber(f.expected, 3)) }));
+          advanceStep(idx, 'revealed', total);
+        },
+      });
+    });
+
+    if (reqTask) {
+      const idx = interFields.length;
+      steps.push({
+        id: 'build-req',
+        title: reqTask.title,
+        subtitle: reqTask.prompt,
+        status: statusOf(idx),
+        summary: `R_eq = ${formatCleanNumber(reqTask.expectedRth ?? 0, 2)} Ω ✓`,
+        errorMessage: stepIdx === idx ? stepError : null,
+        renderBody: () => (
+          <CircuitBuilderCanvas
+            task={reqTask}
+            value={reqPage}
+            onChange={(pg) => {
+              setReqPage(pg);
+              setReqGrade(null);
+              setStepError(null);
+            }}
+            disabled={statusOf(idx) !== 'active'}
+            gradeResult={reqGrade}
+          />
+        ),
+        onCheck: () => {
+          const res = gradeCircuitBuildTask(reqTask, reqPage);
+          setReqGrade(res);
+          if (res.correct) advanceStep(idx, 'passed', total);
+          else recordStepMiss(idx, null);
+        },
+        onRevealAndContinue: () => advanceStep(idx, 'revealed', total),
+      });
+    }
+
+    const finalIdx = total - 1;
+    steps.push({
+      id: 'final-target',
+      title: `Solve Final ${drill.targetLabel}`,
+      status: statusOf(finalIdx),
+      summary: `${formatCleanNumber(drill.expectedAnswer, 2)} ${drill.targetUnit}`,
+      errorMessage: stepIdx === finalIdx ? stepError : null,
+      renderBody: () => (
+        <div>
+          <label className="block text-xs font-bold mb-1">
+            Enter{' '}
+            <span className="font-mono-eng skewl-accent-text">
+              <EngText text={drill.targetLabel} />
+            </span>{' '}
+            ({drill.targetUnit}):
+          </label>
+          <div className="flex items-center gap-2">
+            <input
+              type="number"
+              step="any"
+              disabled={statusOf(finalIdx) !== 'active'}
+              value={answerInput}
+              onChange={(e) => setAnswerInput(e.target.value)}
+              placeholder={`Value in ${drill.targetUnit}`}
+              className="flex-1 px-3 py-1.5 rounded-lg border-[1.5px] skewl-surface-soft text-sm font-mono-eng tabular-nums"
+            />
+            <span className="text-xs font-mono-eng font-bold opacity-75">{drill.targetUnit}</span>
+          </div>
+        </div>
+      ),
+      onCheck: () => {
+        const num = Number(answerInput);
+        if (!answerInput.trim() || Number.isNaN(num)) {
+          recordStepMiss(finalIdx, 'Enter a valid numeric answer.');
+          return;
+        }
+        if (isNumericClose(num, drill.expectedAnswer, 0.035, 0.08)) {
+          advanceStep(finalIdx, 'passed', total);
+        } else {
+          recordStepMiss(finalIdx, 'Check your division/substitution — hint formula is available below.');
+        }
+      },
+      onRevealAndContinue: () => {
+        setAnswerInput(String(formatCleanNumber(drill.expectedAnswer, 3)));
+        advanceStep(finalIdx, 'revealed', total);
+      },
+    });
+
+    return steps;
+  };
+
+  const resetMeteringInputs = () => {
+    setMeterFeedback(null);
+    setMeterIdealInput('');
+    setMeterChallengeInput('');
+    setMeterStepIdx(0);
+    setMeterOutcomes({});
+    setMeterMistakes({});
+    setMeterError(null);
+  };
+
+  const advanceMeterStep = (idx: number, outcome: 'passed' | 'revealed') => {
+    const next = { ...meterOutcomes, [idx]: outcome };
+    setMeterOutcomes(next);
+    setMeterError(null);
+    if (idx + 1 >= 2) {
+      setMeterStepIdx(2);
+      const anyRev = Object.values(next).some((o) => o === 'revealed');
+      const misses = Object.values(meterMistakes).reduce((a, b) => a + b, 0);
+      const correct = !anyRev && misses <= 1;
+      setMeterFeedback({ checked: true, correct });
+      onRecordAttempt('metering', correct);
+    } else {
+      setMeterStepIdx(1);
+    }
+  };
+
+  const meterStatusOf = (idx: number): LyryxStepDef['status'] => {
+    if (meterOutcomes[idx]) return meterOutcomes[idx];
+    if (idx === meterStepIdx && !meterFeedback) return 'active';
+    return 'locked';
+  };
+
+  const meterSteps: LyryxStepDef[] = [
+    {
+      id: 'm-ideal',
+      title: `Compute Ideal Unloaded Reading (${meterType === 'voltmeter' ? 'V' : 'A'})`,
+      status: meterStatusOf(0),
+      summary: `${meteringData.idealReading.toFixed(3)} ${meterType === 'voltmeter' ? 'V' : 'A'}`,
+      errorMessage: meterStepIdx === 0 ? meterError : null,
+      renderBody: () => (
+        <input
+          type="number"
+          step="any"
+          disabled={meterStatusOf(0) !== 'active'}
+          value={meterIdealInput}
+          onChange={(e) => setMeterIdealInput(e.target.value)}
+          placeholder={`Ideal reading in ${meterType === 'voltmeter' ? 'V' : 'A'}`}
+          className="w-full px-2.5 py-1.5 rounded-lg border-[1.5px] skewl-surface-soft text-xs font-mono-eng tabular-nums"
+        />
+      ),
+      onCheck: () => {
+        const val = Number(meterIdealInput);
+        if (!meterIdealInput.trim() || Number.isNaN(val)) {
+          setMeterMistakes((m) => ({ ...m, 0: (m[0] ?? 0) + 1 }));
+          setMeterError('Enter ideal meter reading.');
+          return;
+        }
+        if (isNumericClose(val, meteringData.idealReading, 0.035, 0.08)) {
+          advanceMeterStep(0, 'passed');
+        } else {
+          setMeterMistakes((m) => ({ ...m, 0: (m[0] ?? 0) + 1 }));
+          setMeterError('Treat ideal voltmeter as ∞ Ω open (or ideal ammeter as 0 Ω short).');
+        }
+      },
+      onRevealAndContinue: () => {
+        setMeterIdealInput(meteringData.idealReading.toFixed(3));
+        advanceMeterStep(0, 'revealed');
+      },
+    },
+    {
+      id: 'm-loaded',
+      title: `Compute Non-Ideal Loaded Reading (${meterType === 'voltmeter' ? 'V' : 'A'})`,
+      status: meterStatusOf(1),
+      summary: `${meteringData.actualReading.toFixed(3)} ${meterType === 'voltmeter' ? 'V' : 'A'}`,
+      errorMessage: meterStepIdx === 1 ? meterError : null,
+      renderBody: () => (
+        <input
+          type="number"
+          step="any"
+          disabled={meterStatusOf(1) !== 'active'}
+          value={meterChallengeInput}
+          onChange={(e) => setMeterChallengeInput(e.target.value)}
+          placeholder={`Loaded reading in ${meterType === 'voltmeter' ? 'V' : 'A'}`}
+          className="w-full px-2.5 py-1.5 rounded-lg border-[1.5px] skewl-surface-soft text-xs font-mono-eng tabular-nums"
+        />
+      ),
+      onCheck: () => {
+        const val = Number(meterChallengeInput);
+        if (!meterChallengeInput.trim() || Number.isNaN(val)) {
+          setMeterMistakes((m) => ({ ...m, 1: (m[1] ?? 0) + 1 }));
+          setMeterError('Enter loaded meter reading.');
+          return;
+        }
+        if (isNumericClose(val, meteringData.actualReading, 0.035, 0.08)) {
+          advanceMeterStep(1, 'passed');
+        } else {
+          setMeterMistakes((m) => ({ ...m, 1: (m[1] ?? 0) + 1 }));
+          setMeterError(
+            meterType === 'voltmeter'
+              ? `Include parallel meter resistance (${rvOption === Infinity ? '∞' : `${rvOption}Ω`}) loading the node.`
+              : `Include series ammeter burden (${raOption}Ω) in series resistance.`,
+          );
+        }
+      },
+      onRevealAndContinue: () => {
+        setMeterChallengeInput(meteringData.actualReading.toFixed(3));
+        advanceMeterStep(1, 'revealed');
+      },
+    },
+  ];
 
   const branchPreview = Object.values(solved.branches)
     .filter((b) => b.type !== 'WIRE')
     .slice(0, 4);
+
+  const circuitSteps = buildCircuitSteps();
 
   return (
     <div className="grid grid-cols-1 @[920px]:grid-cols-12 gap-5 items-start">
@@ -236,9 +517,7 @@ export const Module2Resistive: React.FC<ModuleTrainerProps> = ({
                       : undefined
                   }
                   className={`px-2.5 py-1 skewl-tactile-btn text-[11px] font-bold ${
-                    topologyFilter === id
-                      ? ''
-                      : 'skewl-surface opacity-75 hover:opacity-100'
+                    topologyFilter === id ? '' : 'skewl-surface opacity-75 hover:opacity-100'
                   }`}
                 >
                   {lbl}
@@ -256,7 +535,7 @@ export const Module2Resistive: React.FC<ModuleTrainerProps> = ({
               lockedMessage={
                 feedback?.checked
                   ? undefined
-                  : 'Verify the circuit parameter to unlock Tellegen power balance verification.'
+                  : 'Complete all steps to unlock Tellegen power balance verification.'
               }
             />
           </>
@@ -287,87 +566,24 @@ export const Module2Resistive: React.FC<ModuleTrainerProps> = ({
               <h3 className="text-lg font-display-ghibli font-bold">{drill.netlist.title}</h3>
             </div>
 
-            <p className="text-xs opacity-85 leading-relaxed">{drill.questionPrompt}</p>
+            <p className="text-xs opacity-85 leading-relaxed">
+              <EngText text={drill.questionPrompt} />
+            </p>
 
             {drill.givenInfo && (
               <div
                 className="px-3 py-2 skewl-plaque text-xs font-mono-eng tabular-nums font-bold"
                 style={{ borderColor: 'var(--accent-gold)', color: 'var(--accent-gold)' }}
               >
-                Given Measurement: {drill.givenInfo}
+                Given Measurement: <EngText text={drill.givenInfo} />
               </div>
             )}
 
-            <form onSubmit={handleSubmitCircuit} className="space-y-3">
-              {!drill.reverseSolve && drill.intermediateFields && drill.intermediateFields.length > 0 && (
-                <div className="space-y-2">
-                  <div className="text-[11px] font-mono-eng font-bold uppercase tracking-wider skewl-accent-text">
-                    Intermediate Circuit Steps
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {drill.intermediateFields.map((f) => (
-                      <div key={f.id}>
-                        <label className="block text-[11px] font-bold mb-1">
-                          {f.label} ({f.unit})
-                        </label>
-                        <input
-                          type="number"
-                          step="any"
-                          disabled={Boolean(feedback)}
-                          value={interInputs[f.id] ?? ''}
-                          onChange={(e) =>
-                            setInterInputs((prev) => ({ ...prev, [f.id]: e.target.value }))
-                          }
-                          placeholder={f.unit}
-                          style={
-                            feedback
-                              ? {
-                                  borderColor: interResults[f.id]
-                                    ? 'var(--accent)'
-                                    : 'var(--accent-terracotta)',
-                                }
-                              : undefined
-                          }
-                          className="w-full px-2.5 py-1.5 rounded-lg border-[1.5px] skewl-surface-soft text-xs font-mono-eng tabular-nums focus:outline-none focus:border-[var(--accent)]"
-                        />
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div>
-                <label className="block text-xs font-bold mb-1.5">
-                  Enter <span className="font-mono-eng skewl-accent-text">{drill.targetLabel}</span> ({drill.targetUnit}):
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    step="any"
-                    disabled={Boolean(feedback)}
-                    value={answerInput}
-                    onChange={(e) => setAnswerInput(e.target.value)}
-                    placeholder={`Value in ${drill.targetUnit}`}
-                    className="flex-1 px-3 py-2 rounded-lg border-[1.5px] skewl-surface-soft text-sm font-mono-eng tabular-nums focus:outline-none focus:border-[var(--accent)]"
-                  />
-                  <span className="text-xs font-mono-eng font-bold opacity-75">{drill.targetUnit}</span>
-                  {!feedback ? (
-                    <button type="submit" className="px-4 py-2 skewl-tactile-btn skewl-accent-bg text-white text-xs font-bold">
-                      Verify
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={onNextQuestion}
-                      className="inline-flex items-center gap-1 px-4 py-2 skewl-tactile-btn skewl-accent-bg text-white text-xs font-bold"
-                    >
-                      <span>{feedback.correct ? 'Next' : 'Retry'}</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              </div>
-            </form>
+            <LyryxStepper
+              steps={circuitSteps}
+              mistakesOnActiveStep={stepMistakes[stepIdx] ?? 0}
+              headerBadge="One Step at a Time"
+            />
 
             {feedback && (
               <div
@@ -381,14 +597,14 @@ export const Module2Resistive: React.FC<ModuleTrainerProps> = ({
                     <>
                       <CheckCircle2 className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
                       <span className="font-mono-eng tabular-nums" style={{ color: 'var(--accent)' }}>
-                        Verified! {drill.targetLabel} = {formatCleanNumber(drill.expectedAnswer, 3)} {drill.targetUnit}
+                        Verified! <EngText text={drill.targetLabel} /> = {formatCleanNumber(drill.expectedAnswer, 3)} {drill.targetUnit}
                       </span>
                     </>
                   ) : (
                     <>
                       <XCircle className="w-4 h-4 shrink-0" style={{ color: 'var(--accent-terracotta)' }} />
                       <span className="font-mono-eng tabular-nums" style={{ color: 'var(--accent-terracotta)' }}>
-                        Expected {drill.targetLabel} = {formatCleanNumber(drill.expectedAnswer, 3)} {drill.targetUnit}
+                        Expected <EngText text={drill.targetLabel} /> = {formatCleanNumber(drill.expectedAnswer, 3)} {drill.targetUnit}
                       </span>
                     </>
                   )}
@@ -396,18 +612,22 @@ export const Module2Resistive: React.FC<ModuleTrainerProps> = ({
                 <MathTex tex={drill.hintFormula} block />
                 {!feedback.correct && (
                   <div className="skewl-parchment p-3 space-y-1 text-[11px]">
-                    <div className="font-display-ghibli font-bold text-xs">Why &amp; Worked Solution:</div>
-                    <p>• Apply KCL at each non-reference node and express any dependent controlling variable in terms of node voltages/branch currents.</p>
+                    <div className="font-display-ghibli font-bold text-xs">Branch Breakdown:</div>
                     {branchPreview.map((b) => (
                       <p key={b.branchId} className="font-mono-eng tabular-nums">
                         • {b.label}: v = {b.voltage.re.toFixed(2)} V, i = {b.current.re.toFixed(3)} A
                       </p>
                     ))}
-                    <p>
-                      • Solving gives <strong className="font-mono-eng">{drill.targetLabel} = {drill.expectedAnswer.toFixed(3)} {drill.targetUnit}</strong> (rounded values such as {formatCleanNumber(drill.expectedAnswer, 1)} are accepted).
-                    </p>
                   </div>
                 )}
+                <button
+                  type="button"
+                  onClick={onNextQuestion}
+                  className="w-full inline-flex items-center justify-center gap-1 px-4 py-2 skewl-tactile-btn skewl-accent-bg text-white text-xs font-bold"
+                >
+                  <span>{feedback.correct ? 'Next' : 'Retry'}</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
               </div>
             )}
 
@@ -419,14 +639,14 @@ export const Module2Resistive: React.FC<ModuleTrainerProps> = ({
                   onClick={() => setShowHint((h) => !h)}
                   className="text-[11px] font-bold underline"
                 >
-                  {showHint ? 'Hide Formula Hint' : 'Show Formula Hint'}
+                  {showHint ? 'Hide Method Hint' : 'Show Method Hint'}
                 </button>
               </div>
               {showHint ? (
                 <MathTex tex={drill.hintFormula} block />
               ) : (
                 <p className="text-[11px] opacity-75">
-                  Solve node voltages / currents directly from the schematic first, or reveal the formula template if stuck.
+                  Solve node voltages / currents step-by-step from the schematic, or reveal a general method hint if stuck.
                 </p>
               )}
             </div>
@@ -445,7 +665,7 @@ export const Module2Resistive: React.FC<ModuleTrainerProps> = ({
                   type="button"
                   onClick={() => {
                     setMeterType('voltmeter');
-                    setMeterFeedback(null);
+                    resetMeteringInputs();
                   }}
                   className={`px-2.5 py-1 rounded-[6px] text-xs font-bold ${
                     meterType === 'voltmeter' ? 'skewl-accent-bg text-white' : 'opacity-75'
@@ -457,7 +677,7 @@ export const Module2Resistive: React.FC<ModuleTrainerProps> = ({
                   type="button"
                   onClick={() => {
                     setMeterType('ammeter');
-                    setMeterFeedback(null);
+                    resetMeteringInputs();
                   }}
                   className={`px-2.5 py-1 rounded-[6px] text-xs font-bold ${
                     meterType === 'ammeter' ? 'skewl-accent-bg text-white' : 'opacity-75'
@@ -481,9 +701,7 @@ export const Module2Resistive: React.FC<ModuleTrainerProps> = ({
                   value={VsMeter}
                   onChange={(e) => {
                     setVsMeter(Number(e.target.value));
-                    setMeterFeedback(null);
-                    setMeterIdealInput('');
-                    setMeterChallengeInput('');
+                    resetMeteringInputs();
                   }}
                   className="w-full"
                   style={{ accentColor: 'var(--accent)' }}
@@ -509,9 +727,7 @@ export const Module2Resistive: React.FC<ModuleTrainerProps> = ({
                     const v = Number(e.target.value);
                     setR1Meter(v);
                     setR2Meter(v);
-                    setMeterFeedback(null);
-                    setMeterIdealInput('');
-                    setMeterChallengeInput('');
+                    resetMeteringInputs();
                   }}
                   className="w-full"
                   style={{ accentColor: 'var(--accent)' }}
@@ -531,7 +747,7 @@ export const Module2Resistive: React.FC<ModuleTrainerProps> = ({
                       type="button"
                       onClick={() => {
                         setRvOption(Number(val));
-                        setMeterFeedback(null);
+                        resetMeteringInputs();
                       }}
                       style={
                         rvOption === Number(val)
@@ -559,7 +775,7 @@ export const Module2Resistive: React.FC<ModuleTrainerProps> = ({
                       type="button"
                       onClick={() => {
                         setRaOption(Number(val));
-                        setMeterFeedback(null);
+                        resetMeteringInputs();
                       }}
                       style={
                         raOption === Number(val)
@@ -602,83 +818,41 @@ export const Module2Resistive: React.FC<ModuleTrainerProps> = ({
               </div>
             </div>
 
-            <form
-              onSubmit={handleSubmitMeter}
-              className="pt-2 border-t space-y-2.5"
-              style={{ borderColor: 'var(--border-subtle)' }}
-            >
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block text-[11px] font-bold mb-1">
-                    1. Ideal Reading ({meterType === 'voltmeter' ? 'V' : 'A'}):
-                  </label>
-                  <input
-                    type="number"
-                    step="any"
-                    disabled={Boolean(meterFeedback)}
-                    value={meterIdealInput}
-                    onChange={(e) => setMeterIdealInput(e.target.value)}
-                    placeholder="Ideal (unloaded)"
-                    style={
-                      meterFeedback
-                        ? { borderColor: meterFeedback.idealCorrect ? 'var(--accent)' : 'var(--accent-terracotta)' }
-                        : undefined
-                    }
-                    className="w-full px-2.5 py-1.5 rounded-lg border-[1.5px] skewl-surface-soft text-xs font-mono-eng tabular-nums"
-                  />
+            <LyryxStepper
+              steps={meterSteps}
+              mistakesOnActiveStep={meterMistakes[meterStepIdx] ?? 0}
+              headerBadge="One Step at a Time"
+            />
+
+            {meterFeedback && (
+              <div className="space-y-2.5">
+                <div
+                  className="text-xs font-semibold font-mono-eng tabular-nums"
+                  style={{ color: meterFeedback.correct ? 'var(--accent)' : 'var(--accent-terracotta)' }}
+                >
+                  {meterFeedback.correct
+                    ? 'Exact! Both ideal and loaded meter readings verified.'
+                    : `Expected Ideal = ${meteringData.idealReading.toFixed(3)}, Loaded = ${meteringData.actualReading.toFixed(3)} ${meterType === 'voltmeter' ? 'V' : 'A'}.`}
                 </div>
-                <div>
-                  <label className="block text-[11px] font-bold mb-1">
-                    2. Loaded Reading ({meterType === 'voltmeter' ? 'V' : 'A'}):
-                  </label>
-                  <input
-                    type="number"
-                    step="any"
-                    disabled={Boolean(meterFeedback)}
-                    value={meterChallengeInput}
-                    onChange={(e) => setMeterChallengeInput(e.target.value)}
-                    placeholder="Loaded reading"
-                    style={
-                      meterFeedback
-                        ? { borderColor: meterFeedback.loadedCorrect ? 'var(--accent)' : 'var(--accent-terracotta)' }
-                        : undefined
-                    }
-                    className="w-full px-2.5 py-1.5 rounded-lg border-[1.5px] skewl-surface-soft text-xs font-mono-eng tabular-nums"
-                  />
-                </div>
-              </div>
-              {!meterFeedback ? (
-                <button type="submit" className="w-full py-2 skewl-tactile-btn skewl-accent-bg text-white text-xs font-bold">
-                  Check Ideal &amp; Loaded Readings
-                </button>
-              ) : (
-                <button type="button" onClick={onNextQuestion} className="w-full py-2 skewl-tactile-btn skewl-accent-bg text-white text-xs font-bold">
+                {!meterFeedback.correct && (
+                  <div className="skewl-parchment p-3 space-y-1 text-[11px]">
+                    <div className="font-display-ghibli font-bold text-xs">
+                      Loading Calculation Walkthrough ({meteringData.topologyTitle}):
+                    </div>
+                    {meteringData.walkthroughSteps.map((step, i) => (
+                      <p key={i}>• {step}</p>
+                    ))}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={onNextQuestion}
+                  className="w-full py-2 skewl-tactile-btn skewl-accent-bg text-white text-xs font-bold"
+                >
                   Next
                 </button>
-              )}
-              {meterFeedback && (
-                <div className="space-y-2">
-                  <div
-                    className="text-xs font-semibold font-mono-eng tabular-nums"
-                    style={{ color: meterFeedback.correct ? 'var(--accent)' : 'var(--accent-terracotta)' }}
-                  >
-                    {meterFeedback.correct
-                      ? 'Exact! Both ideal and loaded meter readings verified.'
-                      : `Expected Ideal = ${meteringData.idealReading.toFixed(3)}, Loaded = ${meteringData.actualReading.toFixed(3)} ${meterType === 'voltmeter' ? 'V' : 'A'}.`}
-                  </div>
-                  {!meterFeedback.correct && (
-                    <div className="skewl-parchment p-3 space-y-1 text-[11px]">
-                      <div className="font-display-ghibli font-bold text-xs">
-                        Loading Calculation Walkthrough ({meteringData.topologyTitle}):
-                      </div>
-                      {meteringData.walkthroughSteps.map((step, i) => (
-                        <p key={i}>• {step}</p>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </form>
+              </div>
+            )}
           </div>
         )}
       </div>

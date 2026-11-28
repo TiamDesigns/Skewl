@@ -25,7 +25,10 @@ import {
   type ExamQuestion,
   type GeneratedExam,
 } from '../../engine/examGenerator';
+import type { ScratchPageData } from '../../engine/scratchpadStore';
 import { CircuitSchematicSVG } from '../schematic/CircuitSchematicSVG';
+import { CircuitBuilderCanvas } from './CircuitBuilderCanvas';
+import { EngText } from './EngText';
 
 interface ExamZoneViewProps {
   onExit: () => void;
@@ -53,6 +56,7 @@ export const ExamZoneView: React.FC<ExamZoneViewProps> = ({ onExit }) => {
   const [phase, setPhase] = useState<'lobby' | 'active' | 'graded'>('lobby');
   const [exam, setExam] = useState<GeneratedExam | null>(null);
   const [answers, setAnswers] = useState<Record<string, Record<string, string>>>({});
+  const [circuitAnswers, setCircuitAnswers] = useState<Record<string, ScratchPageData>>({});
   const [activeQIdx, setActiveQIdx] = useState(0);
   const [stageByQId, setStageByQId] = useState<Record<string, string>>({});
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
@@ -71,13 +75,18 @@ export const ExamZoneView: React.FC<ExamZoneViewProps> = ({ onExit }) => {
   const handleStartExam = (presetId: ExamPresetId) => {
     const nextExam = generateExam(presetId);
     const initialStages: Record<string, string> = {};
+    const initialCircuits: Record<string, ScratchPageData> = {};
     for (const q of nextExam.questions) {
       if (q.stages && q.stages.length > 0) {
         initialStages[q.id] = q.stages[0].id;
       }
+      if (q.circuitBuildTask) {
+        initialCircuits[q.id] = q.circuitBuildTask.starterPage;
+      }
     }
     setExam(nextExam);
     setAnswers({});
+    setCircuitAnswers(initialCircuits);
     setStageByQId(initialStages);
     setActiveQIdx(0);
     setElapsedSeconds(0);
@@ -133,7 +142,7 @@ export const ExamZoneView: React.FC<ExamZoneViewProps> = ({ onExit }) => {
 
   const handleSubmitExam = () => {
     if (!exam || !completeness.allComplete) return;
-    const graded = gradeExam(exam, answers, elapsedSeconds);
+    const graded = gradeExam(exam, answers, elapsedSeconds, circuitAnswers);
     const updatedHistory = saveExamHistoryEntry(graded);
     setReport(graded);
     setHistory(updatedHistory);
@@ -391,16 +400,22 @@ export const ExamZoneView: React.FC<ExamZoneViewProps> = ({ onExit }) => {
                   Question {activeQuestion.number} of {exam.questions.length} ·{' '}
                   {activeQuestion.topicBadge}
                 </span>
-                <h3 className="text-base font-display-ghibli font-bold">{activeQuestion.title}</h3>
+                <h3 className="text-base font-display-ghibli font-bold">
+                  <EngText text={activeQuestion.title} />
+                </h3>
               </div>
               <span className="skewl-stamp-seal text-[10px] font-mono-eng font-bold">
                 {activeQuestion.points} PTS
               </span>
             </div>
 
-            <p className="text-xs sm:text-sm opacity-90">{activeQuestion.prompt}</p>
+            <p className="text-xs sm:text-sm opacity-90">
+              <EngText text={activeQuestion.prompt} />
+            </p>
 
-            {activeQuestion.stages && activeQuestion.stages.length > 0 && (
+            {!activeQuestion.circuitBuildTask &&
+              activeQuestion.stages &&
+              activeQuestion.stages.length > 0 && (
               <div className="flex flex-wrap gap-1.5">
                 {activeQuestion.stages.map((st) => {
                   const selected =
@@ -429,6 +444,26 @@ export const ExamZoneView: React.FC<ExamZoneViewProps> = ({ onExit }) => {
               showSolvedValues={false}
               registerActive={true}
             />
+
+            {activeQuestion.circuitBuildTask && (
+              <div className="pt-2 border-t space-y-2" style={{ borderColor: 'var(--border-subtle)' }}>
+                <div className="text-xs font-bold font-display-ghibli">
+                  Interactive Circuit Build — {activeQuestion.circuitBuildTask.title}
+                </div>
+                <p className="text-[11px] opacity-80">
+                  <EngText text={activeQuestion.circuitBuildTask.prompt} />
+                </p>
+                <CircuitBuilderCanvas
+                  task={activeQuestion.circuitBuildTask}
+                  value={
+                    circuitAnswers[activeQuestion.id] ?? activeQuestion.circuitBuildTask.starterPage
+                  }
+                  onChange={(next) =>
+                    setCircuitAnswers((prev) => ({ ...prev, [activeQuestion.id]: next }))
+                  }
+                />
+              </div>
+            )}
           </div>
 
           <div className="xl:col-span-5 skewl-card p-4 space-y-4">
@@ -446,7 +481,9 @@ export const ExamZoneView: React.FC<ExamZoneViewProps> = ({ onExit }) => {
                 return (
                   <label key={field.id} className="block space-y-1">
                     <div className="flex items-center justify-between text-xs font-semibold">
-                      <span>{field.label}</span>
+                      <span>
+                        <EngText text={field.label} />
+                      </span>
                       <span className="font-mono-eng opacity-70">Unit: {field.unit}</span>
                     </div>
                     <div className="flex items-center gap-2">
@@ -592,7 +629,9 @@ export const ExamZoneView: React.FC<ExamZoneViewProps> = ({ onExit }) => {
                     >
                       Question {q.number} · {q.topicBadge}
                     </span>
-                    <h3 className="text-base font-display-ghibli font-bold">{q.title}</h3>
+                    <h3 className="text-base font-display-ghibli font-bold">
+                      <EngText text={q.title} />
+                    </h3>
                   </div>
                   <span
                     className="skewl-stamp-seal text-xs font-mono-eng font-bold"
@@ -607,7 +646,9 @@ export const ExamZoneView: React.FC<ExamZoneViewProps> = ({ onExit }) => {
                   </span>
                 </div>
 
-                <p className="text-xs opacity-85">{q.prompt}</p>
+                <p className="text-xs opacity-85">
+                  <EngText text={q.prompt} />
+                </p>
 
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
                   <div className="lg:col-span-6 space-y-2">
@@ -664,7 +705,9 @@ export const ExamZoneView: React.FC<ExamZoneViewProps> = ({ onExit }) => {
                                 style={{ color: 'var(--accent-terracotta)' }}
                               />
                             )}
-                            <span>{fr.field.label}</span>
+                            <span>
+                              <EngText text={fr.field.label} />
+                            </span>
                           </div>
                           <div className="font-mono-eng tabular-nums text-[11px]">
                             <span>Yours: </span>
@@ -679,6 +722,51 @@ export const ExamZoneView: React.FC<ExamZoneViewProps> = ({ onExit }) => {
                           </div>
                         </div>
                       ))}
+                      {qGrade?.circuitGrade && (
+                        <div
+                          className="pt-2 mt-1 border-t text-xs space-y-1"
+                          style={{ borderColor: 'var(--border-subtle)' }}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 font-semibold">
+                              {qGrade.circuitGrade.correct ? (
+                                <CheckCircle2
+                                  className="w-3.5 h-3.5 shrink-0"
+                                  style={{ color: 'var(--accent)' }}
+                                />
+                              ) : (
+                                <XCircle
+                                  className="w-3.5 h-3.5 shrink-0"
+                                  style={{ color: 'var(--accent-terracotta)' }}
+                                />
+                              )}
+                              <span>Circuit Equivalent Build</span>
+                            </div>
+                            <span
+                              className="font-mono-eng font-bold text-[11px]"
+                              style={{
+                                color: qGrade.circuitGrade.correct
+                                  ? 'var(--accent)'
+                                  : 'var(--accent-terracotta)',
+                              }}
+                            >
+                              {qGrade.circuitGrade.correct ? 'Pass ✓' : 'Needs Fix'}
+                            </span>
+                          </div>
+                          <p className="text-[11px] opacity-85">
+                            <EngText text={qGrade.circuitGrade.summary} />
+                          </p>
+                          {qGrade.circuitGrade.details.length > 0 && (
+                            <ul className="list-disc list-inside text-[10px] opacity-75 space-y-0.5">
+                              {qGrade.circuitGrade.details.map((d, di) => (
+                                <li key={di}>
+                                  <EngText text={d} />
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     <div className="skewl-plaque p-3 space-y-1.5">
@@ -687,7 +775,9 @@ export const ExamZoneView: React.FC<ExamZoneViewProps> = ({ onExit }) => {
                       </div>
                       <ol className="list-decimal list-inside space-y-1 text-xs leading-relaxed">
                         {q.solutionSteps.map((step, i) => (
-                          <li key={i}>{step}</li>
+                          <li key={i}>
+                            <EngText text={step} />
+                          </li>
                         ))}
                       </ol>
                     </div>

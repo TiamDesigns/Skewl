@@ -67,6 +67,20 @@ function buildAppMenu() {
       ],
     },
     {
+      label: 'CEG 3136',
+      submenu: [
+        { label: '1. Data Representation, Fixed/Float & Bit Ops', click: () => sendMenuAction('select-ceg-module', 'arch1') },
+        { label: '2. STM32 Memory Map & GPIO Drivers', click: () => sendMenuAction('select-ceg-module', 'arch2') },
+        { label: '3. ARM Cortex-M4 ISA, Flags & Addressing', click: () => sendMenuAction('select-ceg-module', 'arch3') },
+        { label: '4. Branches, IT Blocks, Loops, Stack & AAPCS', click: () => sendMenuAction('select-ceg-module', 'arch4') },
+        { type: 'separator' },
+        { label: '5. Interrupts, NVIC, EXTI & DMA', click: () => sendMenuAction('select-ceg-module', 'arch5') },
+        { label: '6. SysTick, Timers, PWM & Input Capture', click: () => sendMenuAction('select-ceg-module', 'arch6') },
+        { label: '7. Analog Conversion: ADC & DAC', click: () => sendMenuAction('select-ceg-module', 'arch7') },
+        { label: '8. Serial Protocols: UART, SPI, I2C & USB', click: () => sendMenuAction('select-ceg-module', 'arch8') },
+      ],
+    },
+    {
       label: 'Themes',
       submenu: [
         { label: 'Bathhouse Ducks (Earthy Wood & Green Onsen)', click: () => sendMenuAction('set-theme', 'bathhouse-ducks') },
@@ -111,7 +125,7 @@ function buildAppMenu() {
       label: 'Help',
       submenu: [
         {
-          label: 'Formula Sheet (ELG 2138)',
+          label: 'Reference Compendium (F1)',
           click: () => sendMenuAction('toggle-formulas'),
         },
         {
@@ -122,7 +136,7 @@ function buildAppMenu() {
               title: 'About Skewl',
               message: 'Skewl · Interactive Course Studio',
               detail:
-                'Multi-course desktop learning studio featuring ELG 2138 Circuit Theory I (Dorf & Svoboda) with interactive schematics, MNA solver, and custom course workspaces.',
+                'Multi-course desktop learning studio featuring ELG 2138 Circuit Theory I, CEG 3136 Computer Architecture II (ARM Cortex-M & Embedded C), interactive scratchpads, and custom course workspaces.',
             });
           },
         },

@@ -15,15 +15,32 @@ import {
   TIER_INFO,
   TIER_RARITY_COLORS,
 } from '../../engine/curriculum';
-import type { ModuleMeta, ModuleProgress } from '../../engine/types';
+import type { ModuleProgress } from '../../engine/types';
+import { EngText } from './EngText';
+
+export interface BannerSubjectMeta {
+  id: string;
+  label: string;
+  shortTitle?: string;
+}
+
+export interface BannerModuleMeta {
+  number: number;
+  title: string;
+  shortTitle: string;
+  badgeName: string;
+  targetDrills: number;
+  subjects: BannerSubjectMeta[];
+}
 
 interface StreakTierBannerProps {
-  meta: ModuleMeta;
+  meta: BannerModuleMeta;
   progress: ModuleProgress;
   activeSubjectId: string;
   onSelectSubject: (subjectId: string) => void;
   lives: number;
   maxLives: number;
+  useEngText?: boolean;
   justLostLife?: boolean;
   justReset?: boolean;
   justUnlockedBadge?: boolean;
@@ -36,6 +53,7 @@ export const StreakTierBanner: React.FC<StreakTierBannerProps> = ({
   onSelectSubject,
   lives,
   maxLives,
+  useEngText = true,
   justLostLife = false,
   justReset = false,
   justUnlockedBadge = false,
@@ -162,7 +180,13 @@ export const StreakTierBanner: React.FC<StreakTierBannerProps> = ({
                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] border text-[11px] font-mono-eng tabular-nums font-semibold transition-colors hover:opacity-100"
               >
                 {sDone && <CheckCircle2 className="w-3 h-3 shrink-0" />}
-                <span>{subj.label.replace(/^\d+\.\s*/, '')}</span>
+                <span>
+                  {useEngText ? (
+                    <EngText text={subj.label.replace(/^\d+\.\s*/, '')} />
+                  ) : (
+                    subj.label.replace(/^\d+\.\s*/, '')
+                  )}
+                </span>
                 <span className="opacity-85">[{sStreak}/5]</span>
               </button>
             );

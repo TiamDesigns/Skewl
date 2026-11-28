@@ -1,14 +1,29 @@
 import React, { useState } from 'react';
-import { ArrowRight, BookOpen, Cpu, Plus, Sparkles, Trash2 } from 'lucide-react';
+import { ArrowRight, BookOpen, Calendar, Cpu, Plus, Sparkles, Target, Trash2 } from 'lucide-react';
 import { COURSE_TEMPLATES, type CourseDefinition } from '../../courses/registry';
 import { CURRICULUM_MODULES, getModuleSubjectCompletion } from '../../engine/curriculum';
+import {
+  CEG_CURRICULUM_MODULES,
+  getCegModuleSubjectCompletion,
+} from '../../engine/ceg3136/curriculum';
+import type { CegProgress } from '../../engine/ceg3136/types';
+import {
+  diffDaysIso,
+  getLocalDateIso,
+  type StudyPlannerState,
+} from '../../engine/studyPlanner';
 import type { AppProgress } from '../../engine/types';
 import { SkewlLogo } from '../common/SkewlLogo';
+import { StudyPlannerHub } from './StudyPlannerHub';
 
 interface CourseHubProps {
   courses: CourseDefinition[];
   circuitProgress: AppProgress;
+  cegProgress?: CegProgress;
+  plannerState: StudyPlannerState;
+  onChangePlannerState: (next: StudyPlannerState) => void;
   onOpenCourse: (courseId: string) => void;
+  onOpenModule?: (courseId: string, moduleId?: string, subjectId?: string) => void;
   onAddCourse: (course: Omit<CourseDefinition, 'id' | 'engine'>) => void;
   onDeleteCustomCourse: (courseId: string) => void;
 }
@@ -18,11 +33,16 @@ const ACCENT_PALETTE = ['#C85A48', '#5C8D62', '#D4A359', '#4E7B8C', '#8B6248', '
 export const CourseHub: React.FC<CourseHubProps> = ({
   courses,
   circuitProgress,
+  cegProgress,
+  plannerState,
+  onChangePlannerState,
   onOpenCourse,
+  onOpenModule,
   onAddCourse,
   onDeleteCustomCourse,
 }) => {
   const [showAddForm, setShowAddForm] = useState(false);
+  const [plannerQuickTab, setPlannerQuickTab] = useState<'calendar' | 'goals' | 'exams' | 'plan' | undefined>(undefined);
   const [code, setCode] = useState('');
   const [title, setTitle] = useState('');
   const [subtitle, setSubtitle] = useState('');
@@ -35,6 +55,12 @@ export const CourseHub: React.FC<CourseHubProps> = ({
   ).length;
   const elgGoal = CURRICULUM_MODULES.length;
   const elgPct = Math.min(100, Math.round((elgSolved / elgGoal) * 100));
+
+  const cegSolved = CEG_CURRICULUM_MODULES.filter(
+    (m) => getCegModuleSubjectCompletion(m, cegProgress?.[m.id]).allCompleted || cegProgress?.[m.id]?.badgeEarned,
+  ).length;
+  const cegGoal = CEG_CURRICULUM_MODULES.length;
+  const cegPct = Math.min(100, Math.round((cegSolved / cegGoal) * 100));
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
@@ -77,24 +103,37 @@ export const CourseHub: React.FC<CourseHubProps> = ({
               style={{ color: 'var(--accent-gold)' }}
             >
               <Sparkles className="w-3.5 h-3.5" />
-              <span>Skewl · Multi-Course Interactive Workshop</span>
+              <span>Multi-Course Study Workspace</span>
             </div>
             <h2 className="text-2xl font-display-ghibli font-bold mt-0.5">
               Welcome back to Skewl
             </h2>
             <p className="text-xs opacity-80 mt-1 max-w-2xl leading-relaxed">
-              Your university courses, parametric field trainers, parchment formula sheets, and mastery logs gathered at one quiet drafting table.
+              Your university courses, interactive trainers, module deadlines, exam checklists, and balanced study calendar gathered in one workspace.
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowAddForm((v) => !v)}
-          className="inline-flex items-center gap-2 px-4 py-2.5 skewl-tactile-btn skewl-accent-bg text-white text-xs font-bold shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          <span>{showAddForm ? 'Close Form' : 'Add New Course'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              setPlannerQuickTab('plan');
+              document.getElementById('course-hub-planner')?.scrollIntoView({ behavior: 'smooth' });
+            }}
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 skewl-tactile-btn skewl-surface-soft text-xs font-bold"
+          >
+            <Calendar className="w-4 h-4" style={{ color: 'var(--accent-gold)' }} />
+            <span>Goals &amp; Study Plan</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowAddForm((v) => !v)}
+            className="inline-flex items-center gap-2 px-4 py-2.5 skewl-tactile-btn skewl-accent-bg text-white text-xs font-bold shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            <span>{showAddForm ? 'Close Form' : 'Add New Course'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Add Course Form + Quick Templates */}
@@ -211,13 +250,17 @@ export const CourseHub: React.FC<CourseHubProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {courses.map((course) => {
             const isCircuit = course.engine === 'circuit-theory-1';
+            const isCeg = course.engine === 'comp-arch-2';
+            const isCustom = course.engine === 'custom-syllabus';
             const totalTopics = course.topics?.length ?? 0;
             const doneTopics = course.topics?.filter((t) => t.completed).length ?? 0;
             const pct = isCircuit
               ? elgPct
-              : totalTopics > 0
-                ? Math.round((doneTopics / totalTopics) * 100)
-                : 0;
+              : isCeg
+                ? cegPct
+                : totalTopics > 0
+                  ? Math.round((doneTopics / totalTopics) * 100)
+                  : 0;
 
             return (
               <div
@@ -236,7 +279,7 @@ export const CourseHub: React.FC<CourseHubProps> = ({
                         }}
                         className="w-10 h-10 rounded-[9px] border-[1.5px] flex items-center justify-center shrink-0"
                       >
-                        {isCircuit ? <Cpu className="w-5 h-5" /> : <BookOpen className="w-5 h-5" />}
+                        {isCircuit || isCeg ? <Cpu className="w-5 h-5" /> : <BookOpen className="w-5 h-5" />}
                       </div>
                       <div>
                         <span
@@ -248,7 +291,7 @@ export const CourseHub: React.FC<CourseHubProps> = ({
                         <h4 className="text-base font-display-ghibli font-bold leading-snug">{course.title}</h4>
                       </div>
                     </div>
-                    {!isCircuit && (
+                    {isCustom && (
                       <button
                         type="button"
                         onClick={() => onDeleteCustomCourse(course.id)}
@@ -264,12 +307,46 @@ export const CourseHub: React.FC<CourseHubProps> = ({
                 </div>
 
                 <div className="space-y-3 pt-2.5 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+                  {(() => {
+                    const todayIso = getLocalDateIso();
+                    const nextExam = plannerState.exams
+                      .filter((ex) => ex.courseId === course.id && diffDaysIso(todayIso, ex.examDate) >= 0)
+                      .sort((a, b) => a.examDate.localeCompare(b.examDate))[0];
+                    const activeGoals = plannerState.goals.filter(
+                      (g) => g.courseId === course.id && !g.completed,
+                    ).length;
+                    if (!nextExam && activeGoals === 0) return null;
+                    return (
+                      <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono-eng">
+                        {nextExam && (
+                          <span
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded border skewl-surface-soft font-bold"
+                            style={{ borderColor: course.accentHex, color: course.accentHex }}
+                          >
+                            <Calendar className="w-3 h-3" />
+                            <span>
+                              {nextExam.title}: {nextExam.examDate} ({diffDaysIso(todayIso, nextExam.examDate)}d)
+                            </span>
+                          </span>
+                        )}
+                        {activeGoals > 0 && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border skewl-surface-soft opacity-85">
+                            <Target className="w-3 h-3" style={{ color: 'var(--accent-gold)' }} />
+                            <span>{activeGoals} goal{activeGoals > 1 ? 's' : ''}</span>
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })()}
+
                   <div>
                     <div className="flex justify-between text-[11px] font-mono-eng tabular-nums mb-1">
                       <span className="opacity-75">
                         {isCircuit
                           ? `${elgSolved}/${elgGoal} modules mastered`
-                          : `${doneTopics}/${totalTopics} topics checked`}
+                          : isCeg
+                            ? `${cegSolved}/${cegGoal} modules mastered`
+                            : `${doneTopics}/${totalTopics} topics checked`}
                       </span>
                       <span className="font-bold">{pct}%</span>
                     </div>
@@ -289,7 +366,13 @@ export const CourseHub: React.FC<CourseHubProps> = ({
                     onClick={() => onOpenCourse(course.id)}
                     className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 skewl-tactile-btn skewl-accent-bg text-white text-xs font-bold"
                   >
-                    <span>{isCircuit ? 'Open Interactive Trainers' : 'Open Course Workspace'}</span>
+                    <span>
+                      {isCircuit
+                        ? 'Open Interactive Trainers'
+                        : isCeg
+                          ? 'Open Architecture Studio'
+                          : 'Open Course Workspace'}
+                    </span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                 </div>
@@ -297,6 +380,18 @@ export const CourseHub: React.FC<CourseHubProps> = ({
             );
           })}
         </div>
+      </div>
+
+      <div id="course-hub-planner">
+        <StudyPlannerHub
+          courses={courses}
+          circuitProgress={circuitProgress}
+          cegProgress={cegProgress}
+          plannerState={plannerState}
+          onChangePlannerState={onChangePlannerState}
+          onOpenModule={onOpenModule}
+          activeTabExternal={plannerQuickTab}
+        />
       </div>
     </div>
   );

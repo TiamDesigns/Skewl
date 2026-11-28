@@ -347,6 +347,8 @@ export function generateQrMatrix(text: string): boolean[][] {
   return best.mat;
 }
 
+const DEFAULT_APK_FILENAME = `Skewl-${__APP_VERSION__}-Android.apk`;
+
 export const TabletSyncModal: React.FC<TabletSyncModalProps> = ({
   open,
   onClose,
@@ -356,7 +358,7 @@ export const TabletSyncModal: React.FC<TabletSyncModalProps> = ({
   const [serverUrls, setServerUrls] = useState<string[]>([]);
   const [hasApk, setHasApk] = useState(false);
   const [apkPath, setApkPath] = useState<string | null>(null);
-  const [apkFilename, setApkFilename] = useState<string>('Skewl-1.2.0-Android.apk');
+  const [apkFilename, setApkFilename] = useState<string>(DEFAULT_APK_FILENAME);
   const [mode, setMode] = useState<'apk' | 'web'>('apk');
   const [selectedBaseUrl, setSelectedBaseUrl] = useState<string>('');
   const [loading, setLoading] = useState(false);
@@ -379,7 +381,7 @@ export const TabletSyncModal: React.FC<TabletSyncModalProps> = ({
         const resolvedFilename =
           res.apkFilename ||
           (res.apkPath ? res.apkPath.split(/[\\/]/).pop() : null) ||
-          'Skewl-1.2.0-Android.apk';
+          DEFAULT_APK_FILENAME;
         setApkFilename(resolvedFilename);
         setMode(apkAvailable ? 'apk' : 'web');
       } catch (err) {

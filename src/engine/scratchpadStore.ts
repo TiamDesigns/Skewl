@@ -16,6 +16,14 @@ export type ScratchToolKind = 'pen' | 'wire' | 'highlighter' | 'eraser' | 'selec
 export type ScratchScrollMode = 'paged' | 'infinite';
 export type ScratchScrollDirection = 'vertical' | 'horizontal';
 export type ScratchPagedStyle = 'scroll' | 'flip';
+export type StylusButtonAction =
+  | 'hold-eraser'
+  | 'toggle-eraser'
+  | 'undo'
+  | 'redo'
+  | 'switch-wire'
+  | 'switch-select'
+  | 'none';
 
 export type CircuitStampKind =
   | 'resistor'
@@ -28,6 +36,48 @@ export type CircuitStampKind =
   | 'switch'
   | 'wire'
   | 'node';
+
+export type TraceStampKind =
+  | 'reg-table'
+  | 'stack-frame'
+  | 'mem-bytes'
+  | 'bits-8'
+  | 'bits-16'
+  | 'array-trace'
+  | 'flow-box';
+
+export type ScratchStampKind = CircuitStampKind | TraceStampKind;
+
+export function isTraceStampKind(kind: ScratchStampKind): kind is TraceStampKind {
+  return (
+    kind === 'reg-table' ||
+    kind === 'stack-frame' ||
+    kind === 'mem-bytes' ||
+    kind === 'bits-8' ||
+    kind === 'bits-16' ||
+    kind === 'array-trace' ||
+    kind === 'flow-box'
+  );
+}
+
+export function getTraceStampHalfBox(kind: TraceStampKind): { halfW: number; halfH: number } {
+  switch (kind) {
+    case 'reg-table':
+      return { halfW: 72, halfH: 48 };
+    case 'stack-frame':
+      return { halfW: 64, halfH: 56 };
+    case 'mem-bytes':
+      return { halfW: 84, halfH: 28 };
+    case 'bits-8':
+      return { halfW: 80, halfH: 22 };
+    case 'bits-16':
+      return { halfW: 112, halfH: 22 };
+    case 'array-trace':
+      return { halfW: 76, halfH: 30 };
+    case 'flow-box':
+      return { halfW: 56, halfH: 22 };
+  }
+}
 
 export interface StrokePoint {
   x: number;
@@ -57,11 +107,12 @@ export interface ScratchWire {
 
 export interface PlacedComponent {
   id: string;
-  kind: CircuitStampKind;
+  kind: ScratchStampKind;
   x: number;
   y: number;
   rotation: 0 | 90 | 180 | 270;
   label: string;
+  labelLocked?: boolean;
 }
 
 export interface ScratchPageData {
@@ -75,6 +126,7 @@ export interface SavedScratchpad {
   title: string;
   updatedAt: number;
   contextLabel?: string;
+  courseMode?: 'circuit' | 'code-trace';
   pattern: PaperPattern;
   tone: PaperTone;
   pages: ScratchPageData[];
@@ -94,6 +146,12 @@ export interface ScratchpadPreferences {
   scrollMode: ScratchScrollMode;
   scrollDirection: ScratchScrollDirection;
   pagedStyle: ScratchPagedStyle;
+  emrPrimaryAction: StylusButtonAction;
+  emrSecondaryAction: StylusButtonAction;
+  doubleTapBlankToPen: boolean;
+  doubleTapComponentRotate: boolean;
+  holdNodeToWire: boolean;
+  holdToStraightenShapes: boolean;
 }
 
 export const DEFAULT_SCRATCHPAD_PREFS: ScratchpadPreferences = {
@@ -104,6 +162,12 @@ export const DEFAULT_SCRATCHPAD_PREFS: ScratchpadPreferences = {
   scrollMode: 'paged',
   scrollDirection: 'vertical',
   pagedStyle: 'scroll',
+  emrPrimaryAction: 'hold-eraser',
+  emrSecondaryAction: 'hold-eraser',
+  doubleTapBlankToPen: true,
+  doubleTapComponentRotate: true,
+  holdNodeToWire: true,
+  holdToStraightenShapes: true,
 };
 
 export const LIGHT_INKS = [
@@ -140,6 +204,28 @@ export const CIRCUIT_STAMP_META: Array<{
   { kind: 'node', name: 'Junction Node', shortLabel: 'Node', defaultLabel: 'v₁' },
 ];
 
+export const TRACE_STAMP_META: Array<{
+  kind: TraceStampKind;
+  name: string;
+  shortLabel: string;
+  defaultLabel: string;
+}> = [
+  { kind: 'reg-table', name: 'Register Sheet (R0..R3 / SP / LR / PC)', shortLabel: 'Regs', defaultLabel: 'Registers' },
+  { kind: 'stack-frame', name: 'Full-Descending Stack Frame Table', shortLabel: 'Stack', defaultLabel: 'Stack (FD)' },
+  { kind: 'mem-bytes', name: '4-Byte Memory Word Strip (+0..+3)', shortLabel: 'Mem4B', defaultLabel: '0x20000000' },
+  { kind: 'bits-8', name: '8-Bit Register Masking Grid [7..0]', shortLabel: '8-Bit', defaultLabel: 'byte[7:0]' },
+  { kind: 'bits-16', name: '16-Bit Register / Thumb Grid [15..0]', shortLabel: '16-Bit', defaultLabel: 'half[15:0]' },
+  { kind: 'array-trace', name: '4-Element Array / Loop Trace Strip', shortLabel: 'Arr[4]', defaultLabel: 'arr[0..3]' },
+  { kind: 'flow-box', name: 'Control-Flow / State Decision Box', shortLabel: 'Flow', defaultLabel: 'branch?' },
+];
+
+export const ALL_SCRATCH_STAMP_META: Array<{
+  kind: ScratchStampKind;
+  name: string;
+  shortLabel: string;
+  defaultLabel: string;
+}> = [...CIRCUIT_STAMP_META, ...TRACE_STAMP_META];
+
 export function snapToGrid(value: number, gridSize = GRID_SIZE): number {
   return Math.round(value / gridSize) * gridSize;
 }
@@ -157,7 +243,10 @@ function rotatePoint(pt: WirePoint, rotation: 0 | 90 | 180 | 270): WirePoint {
   }
 }
 
-export function getLocalComponentTerminals(kind: CircuitStampKind): WirePoint[] {
+export function getLocalComponentTerminals(kind: ScratchStampKind): WirePoint[] {
+  if (isTraceStampKind(kind)) {
+    return [];
+  }
   if (kind === 'ground' || kind === 'node') {
     return [{ x: 0, y: 0 }];
   }
@@ -175,9 +264,23 @@ export function getComponentTerminals(comp: PlacedComponent): WirePoint[] {
 }
 
 export function getComponentLabelPlacement(
-  kind: CircuitStampKind,
+  kind: ScratchStampKind,
   rotation: 0 | 90 | 180 | 270,
 ): { dx: number; dy: number; textAnchor: 'start' | 'middle' | 'end' } {
+  if (isTraceStampKind(kind)) {
+    const { halfW, halfH } = getTraceStampHalfBox(kind);
+    switch (rotation) {
+      case 90:
+        return { dx: halfH + 8, dy: 4, textAnchor: 'start' };
+      case 180:
+        return { dx: 0, dy: halfH + 14, textAnchor: 'middle' };
+      case 270:
+        return { dx: -(halfH + 8), dy: 4, textAnchor: 'end' };
+      default:
+        return { dx: 0, dy: -(halfH + 7), textAnchor: 'middle' };
+    }
+    void halfW;
+  }
   if (kind === 'ground') {
     switch (rotation) {
       case 90:
@@ -462,7 +565,7 @@ export function findNearestSnapPoint(
 }
 
 export function snapComponentPosition(
-  kind: CircuitStampKind,
+  kind: ScratchStampKind,
   rotation: 0 | 90 | 180 | 270,
   rawX: number,
   rawY: number,
@@ -666,6 +769,67 @@ export function drawSmoothStroke(
     }
     const last = points[points.length - 1];
     ctx.lineTo(last.x, last.y);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+/**
+ * O(1) incremental live-canvas renderer for newly appended pointer segments.
+ * Draws only indices `[Math.max(1, fromIdx) .. points.length - 1]` (or dot at index 0).
+ */
+export function drawIncrementalPenSegment(
+  ctx: CanvasRenderingContext2D,
+  stroke: Stroke,
+  fromIdx: number,
+  tone: PaperTone,
+): void {
+  const { points, tool, width } = stroke;
+  if (points.length === 0) return;
+
+  const color = resolveStrokeColor(stroke, tone);
+  const baseW = tool === 'eraser' ? width * 4 : tool === 'highlighter' ? width * 3.8 : width;
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  if (tool === 'eraser') {
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.strokeStyle = tone === 'dark' ? 'rgba(242, 125, 106, 0.38)' : 'rgba(200, 90, 72, 0.35)';
+    ctx.fillStyle = ctx.strokeStyle;
+  } else if (tool === 'highlighter') {
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 0.28;
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+  } else {
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+  }
+
+  if (points.length === 1 || fromIdx === 0) {
+    const r = Math.max(0.8, (baseW * (tool === 'pen' ? 0.55 + 0.9 * points[0].p : 1)) / 2);
+    ctx.beginPath();
+    ctx.arc(points[0].x, points[0].y, r, 0, Math.PI * 2);
+    ctx.fill();
+    if (points.length === 1) {
+      ctx.restore();
+      return;
+    }
+  }
+
+  const startI = Math.max(1, fromIdx);
+  for (let i = startI; i < points.length; i++) {
+    const p0 = points[i - 1];
+    const p1 = points[i];
+    const wFactor = tool === 'pen' ? 0.55 + 0.9 * ((p0.p + p1.p) / 2) : 1;
+    ctx.lineWidth = Math.max(1, baseW * wFactor);
+    ctx.beginPath();
+    ctx.moveTo(p0.x, p0.y);
+    ctx.lineTo(p1.x, p1.y);
     ctx.stroke();
   }
 
@@ -882,6 +1046,153 @@ export function drawCircuitStampToCanvas(
       ctx.arc(0, 0, 4.5, 0, Math.PI * 2);
       ctx.fill();
       break;
+    case 'reg-table': {
+      const w = 144;
+      const h = 96;
+      ctx.strokeRect(-w / 2, -h / 2, w, h);
+      ctx.beginPath();
+      ctx.moveTo(0, -h / 2);
+      ctx.lineTo(0, h / 2);
+      for (let row = 1; row <= 3; row++) {
+        const y = -h / 2 + row * 24;
+        ctx.moveTo(-w / 2, y);
+        ctx.lineTo(w / 2, y);
+      }
+      ctx.stroke();
+      ctx.font = 'bold 9px monospace';
+      ctx.fillStyle = accent;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      const leftRegs = ['R0:', 'R1:', 'R2:', 'R3:'];
+      const rightRegs = ['R12:', 'SP:', 'LR:', 'PC:'];
+      for (let i = 0; i < 4; i++) {
+        const cy = -h / 2 + 12 + i * 24;
+        ctx.fillText(leftRegs[i], -w / 2 + 5, cy);
+        ctx.fillText(rightRegs[i], 5, cy);
+      }
+      break;
+    }
+    case 'stack-frame': {
+      const w = 128;
+      const h = 112;
+      ctx.strokeRect(-w / 2, -h / 2, w, h);
+      ctx.beginPath();
+      for (let row = 1; row <= 3; row++) {
+        const y = -h / 2 + row * 28;
+        ctx.moveTo(-w / 2, y);
+        ctx.lineTo(w / 2, y);
+      }
+      ctx.stroke();
+      ctx.font = 'bold 8px monospace';
+      ctx.fillStyle = accent;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      const slots = ['+12', '+8', '+4', 'SP->'];
+      for (let i = 0; i < 4; i++) {
+        ctx.fillText(slots[i], -w / 2 + 5, -h / 2 + 14 + i * 28);
+      }
+      break;
+    }
+    case 'mem-bytes': {
+      const w = 168;
+      const h = 56;
+      ctx.strokeRect(-w / 2, -h / 2, w, h);
+      ctx.beginPath();
+      ctx.moveTo(-w / 2, -h / 2 + 18);
+      ctx.lineTo(w / 2, -h / 2 + 18);
+      for (let col = 1; col <= 3; col++) {
+        const x = -w / 2 + col * 42;
+        ctx.moveTo(x, -h / 2);
+        ctx.lineTo(x, h / 2);
+      }
+      ctx.stroke();
+      ctx.font = 'bold 9px monospace';
+      ctx.fillStyle = accent;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (let c = 0; c < 4; c++) {
+        ctx.fillText(`+${c}`, -w / 2 + 21 + c * 42, -h / 2 + 9);
+      }
+      break;
+    }
+    case 'bits-8': {
+      const w = 160;
+      const h = 44;
+      ctx.strokeRect(-w / 2, -h / 2, w, h);
+      ctx.beginPath();
+      ctx.moveTo(-w / 2, -h / 2 + 15);
+      ctx.lineTo(w / 2, -h / 2 + 15);
+      for (let c = 1; c < 8; c++) {
+        const x = -w / 2 + c * 20;
+        ctx.moveTo(x, -h / 2);
+        ctx.lineTo(x, h / 2);
+      }
+      ctx.stroke();
+      ctx.font = 'bold 8px monospace';
+      ctx.fillStyle = accent;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (let b = 0; b < 8; b++) {
+        ctx.fillText(`${7 - b}`, -w / 2 + 10 + b * 20, -h / 2 + 8);
+      }
+      break;
+    }
+    case 'bits-16': {
+      const w = 224;
+      const h = 44;
+      ctx.strokeRect(-w / 2, -h / 2, w, h);
+      ctx.beginPath();
+      ctx.moveTo(-w / 2, -h / 2 + 15);
+      ctx.lineTo(w / 2, -h / 2 + 15);
+      for (let c = 1; c < 16; c++) {
+        const x = -w / 2 + c * 14;
+        ctx.moveTo(x, -h / 2);
+        ctx.lineTo(x, h / 2);
+      }
+      ctx.stroke();
+      ctx.font = 'bold 7px monospace';
+      ctx.fillStyle = accent;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (let b = 0; b < 16; b++) {
+        ctx.fillText(`${15 - b}`, -w / 2 + 7 + b * 14, -h / 2 + 8);
+      }
+      break;
+    }
+    case 'array-trace': {
+      const w = 152;
+      const h = 60;
+      ctx.strokeRect(-w / 2, -h / 2, w, h);
+      ctx.beginPath();
+      ctx.moveTo(-w / 2, -h / 2 + 20);
+      ctx.lineTo(w / 2, -h / 2 + 20);
+      for (let c = 1; c <= 3; c++) {
+        const x = -w / 2 + c * 38;
+        ctx.moveTo(x, -h / 2);
+        ctx.lineTo(x, h / 2);
+      }
+      ctx.stroke();
+      ctx.font = 'bold 8px monospace';
+      ctx.fillStyle = accent;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (let i = 0; i < 4; i++) {
+        ctx.fillText(`[${i}]`, -w / 2 + 19 + i * 38, -h / 2 + 10);
+      }
+      break;
+    }
+    case 'flow-box': {
+      const w = 112;
+      const h = 44;
+      ctx.strokeRect(-w / 2, -h / 2, w, h);
+      ctx.beginPath();
+      ctx.moveTo(0, -h / 2 - 8);
+      ctx.lineTo(0, -h / 2);
+      ctx.moveTo(0, h / 2);
+      ctx.lineTo(0, h / 2 + 8);
+      ctx.stroke();
+      break;
+    }
   }
 
   ctx.restore();
@@ -1671,6 +1982,10 @@ export function isPointOverComponent(
   const lx = dx * Math.cos(rad) - dy * Math.sin(rad);
   const ly = dx * Math.sin(rad) + dy * Math.cos(rad);
 
+  if (isTraceStampKind(comp.kind)) {
+    const { halfW, halfH } = getTraceStampHalfBox(comp.kind);
+    return Math.abs(lx) <= halfW + padding && Math.abs(ly) <= halfH + padding;
+  }
   if (comp.kind === 'node') {
     return Math.hypot(lx, ly) <= 10 + padding;
   }
@@ -1719,6 +2034,13 @@ function getComponentBox(comp: PlacedComponent): {
   maxX: number;
   maxY: number;
 } {
+  if (isTraceStampKind(comp.kind)) {
+    const { halfW, halfH } = getTraceStampHalfBox(comp.kind);
+    const isVert = comp.rotation === 90 || comp.rotation === 270;
+    const rx = isVert ? halfH : halfW;
+    const ry = isVert ? halfW : halfH;
+    return { minX: comp.x - rx, minY: comp.y - ry, maxX: comp.x + rx, maxY: comp.y + ry };
+  }
   if (comp.kind === 'node') {
     return { minX: comp.x - 10, minY: comp.y - 10, maxX: comp.x + 10, maxY: comp.y + 10 };
   }
@@ -1998,4 +2320,181 @@ export function deleteCircuitGroup(
     components: page.components.filter((c) => !compSet.has(c.id)),
     wires: (page.wires ?? []).filter((w) => !wireSet.has(w.id)),
   };
+}
+
+/* ---------- Circuit-Aware Auto-Labeling (Isolation per Connected Circuit) ---------- */
+
+const SUBSCRIPT_TO_ASCII: Record<string, string> = {
+  '₀': '0',
+  '₁': '1',
+  '₂': '2',
+  '₃': '3',
+  '₄': '4',
+  '₅': '5',
+  '₆': '6',
+  '₇': '7',
+  '₈': '8',
+  '₉': '9',
+};
+
+export function getAutoLabelPrefix(kind: ScratchStampKind): string | null {
+  if (isTraceStampKind(kind)) return null;
+  switch (kind) {
+    case 'resistor':
+      return 'R';
+    case 'capacitor':
+      return 'C';
+    case 'inductor':
+      return 'L';
+    case 'vsource':
+      return 'Vs';
+    case 'isource':
+      return 'Is';
+    case 'dep-source':
+      return 'Dep';
+    case 'switch':
+      return 'SW';
+    case 'node':
+      return 'v';
+    case 'ground':
+    case 'wire':
+      return null;
+  }
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function extractAutoLabelIndex(label: string, prefix: string): number | null {
+  if (!label || !prefix) return null;
+  const normalized = label
+    .trim()
+    .split('')
+    .map((ch) => SUBSCRIPT_TO_ASCII[ch] ?? ch)
+    .join('');
+  const re = new RegExp(`^${escapeRegExp(prefix)}_?([1-9]\\d*)(?![A-Za-z0-9_])`, 'i');
+  const m = normalized.match(re);
+  if (!m) return null;
+  const idx = Number(m[1]);
+  return Number.isInteger(idx) && idx >= 1 ? idx : null;
+}
+
+function isAutoManageableLabel(comp: PlacedComponent, prefix: string): boolean {
+  if (comp.labelLocked) return false;
+  const trimmed = comp.label.trim();
+  if (!trimmed) return true;
+  if (extractAutoLabelIndex(trimmed, prefix) !== null) return true;
+  const normTrimmed = trimmed
+    .split('')
+    .map((ch) => SUBSCRIPT_TO_ASCII[ch] ?? ch)
+    .join('')
+    .toLowerCase();
+  if (normTrimmed === prefix.toLowerCase()) return true;
+  const meta = ALL_SCRATCH_STAMP_META.find((m) => m.kind === comp.kind);
+  if (meta && trimmed === meta.defaultLabel) return true;
+  return false;
+}
+
+/**
+ * Updates auto-labels (R1, R2, C1, Vs1, etc.) for `candidateCompIds` based ONLY on components
+ * electrically connected to each candidate in the same circuit group. Unconnected circuits on
+ * the same scratchpad page remain isolated without label conflicts.
+ */
+export function resolveConnectedCircuitLabels(
+  page: ScratchPageData,
+  candidateCompIds: string[],
+  tol = 6,
+): ScratchPageData {
+  if (candidateCompIds.length === 0) return page;
+  let workingPage: ScratchPageData = {
+    ...page,
+    components: page.components.map((c) => ({ ...c })),
+  };
+  let changedAny = false;
+
+  for (const cid of candidateCompIds) {
+    const target = workingPage.components.find((c) => c.id === cid);
+    if (!target) continue;
+    const prefix = getAutoLabelPrefix(target.kind);
+    if (!prefix) continue;
+    if (!isAutoManageableLabel(target, prefix)) continue;
+
+    const grp = findConnectedCircuitGroup(target.id, workingPage, tol);
+    const groupIds = new Set(grp?.compIds ?? [target.id]);
+    const usedIndices = new Set<number>();
+
+    for (const other of workingPage.components) {
+      if (other.id === target.id || !groupIds.has(other.id)) continue;
+      if (other.kind !== target.kind) continue;
+      const idx = extractAutoLabelIndex(other.label, prefix);
+      if (idx !== null) usedIndices.add(idx);
+    }
+
+    const existingIdx = extractAutoLabelIndex(target.label, prefix);
+    if (existingIdx !== null && !usedIndices.has(existingIdx)) {
+      continue;
+    }
+
+    let nextIdx = 1;
+    while (usedIndices.has(nextIdx)) nextIdx += 1;
+    const nextLabel = `${prefix}${nextIdx}`;
+    if (target.label !== nextLabel) {
+      target.label = nextLabel;
+      changedAny = true;
+    }
+  }
+
+  return changedAny ? workingPage : page;
+}
+
+/**
+ * Called after a wire is added that may join two previously separate components/sub-circuits.
+ * Keeps existing older component indices intact and renumbers colliding newer/manageable ones.
+ */
+export function resolveLabelsAfterWireAdded(
+  page: ScratchPageData,
+  wire: ScratchWire,
+  tol = 6,
+): ScratchPageData {
+  if (wire.points.length < 2) return page;
+  const touchingCompIds: string[] = [];
+  for (const c of page.components) {
+    const terms = getComponentTerminals(c);
+    if (terms.some((t) => pointTouchesWire(t, wire, tol))) {
+      touchingCompIds.push(c.id);
+    }
+  }
+  if (touchingCompIds.length === 0) return page;
+
+  const grp = findConnectedCircuitGroup(touchingCompIds[0], page, tol);
+  if (!grp || grp.compIds.length <= 1) return page;
+
+  const groupSet = new Set(grp.compIds);
+  const seenByKind = new Map<ScratchStampKind, Set<number>>();
+  const collideIds: string[] = [];
+
+  for (const comp of page.components) {
+    if (!groupSet.has(comp.id)) continue;
+    const prefix = getAutoLabelPrefix(comp.kind);
+    if (!prefix) continue;
+    let seen = seenByKind.get(comp.kind);
+    if (!seen) {
+      seen = new Set<number>();
+      seenByKind.set(comp.kind, seen);
+    }
+    const idx = extractAutoLabelIndex(comp.label, prefix);
+    if (idx !== null) {
+      if (seen.has(idx) && isAutoManageableLabel(comp, prefix)) {
+        collideIds.push(comp.id);
+      } else {
+        seen.add(idx);
+      }
+    } else if (isAutoManageableLabel(comp, prefix)) {
+      collideIds.push(comp.id);
+    }
+  }
+
+  if (collideIds.length === 0) return page;
+  return resolveConnectedCircuitLabels(page, collideIds, tol);
 }

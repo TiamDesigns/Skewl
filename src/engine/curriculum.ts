@@ -323,7 +323,7 @@ export function getNextSection(modId: ModuleId, subjectId: string): SectionRef |
 }
 
 export function getModuleSubjectCompletion(
-  meta: ModuleMeta,
+  meta: { subjects: Array<{ id: string }>; targetDrills: number },
   progress: ModuleProgress | undefined,
 ): {
   completedSubjects: number;

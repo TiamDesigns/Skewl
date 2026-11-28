@@ -1,6 +1,16 @@
 import React, { useEffect } from 'react';
 import { ArrowRight, Award, BookOpen, HeartCrack, RefreshCw, Sparkles } from 'lucide-react';
-import type { SectionRef } from '../../engine/curriculum';
+export interface SectionModalNextRef {
+  moduleId: string;
+  moduleMeta: {
+    number: number;
+    shortTitle: string;
+  };
+  subject: {
+    id: string;
+    label: string;
+  };
+}
 
 interface SectionCompleteModalProps {
   open: boolean;
@@ -8,8 +18,9 @@ interface SectionCompleteModalProps {
   moduleNumber: number;
   badgeEarned: boolean;
   badgeName: string;
-  nextSection: SectionRef | null;
-  onGoToNextSection: (next: SectionRef) => void;
+  courseCode?: string;
+  nextSection: SectionModalNextRef | null;
+  onGoToNextSection: (next: SectionModalNextRef) => void;
   onStayInSection: () => void;
 }
 
@@ -19,6 +30,7 @@ export const SectionCompleteModal: React.FC<SectionCompleteModalProps> = ({
   moduleNumber,
   badgeEarned,
   badgeName,
+  courseCode = 'ELG 2138',
   nextSection,
   onGoToNextSection,
   onStayInSection,
@@ -91,7 +103,7 @@ export const SectionCompleteModal: React.FC<SectionCompleteModalProps> = ({
             className="skewl-plaque p-3 text-xs font-bold"
             style={{ borderColor: 'var(--accent-gold)', color: 'var(--accent-gold)' }}
           >
-            All ELG 2138 curriculum sections completed! You can continue practicing Honours Tier 6 challenges anytime.
+            All {courseCode} curriculum sections completed! You can continue practicing Honours Tier 6 challenges anytime.
           </div>
         )}
 

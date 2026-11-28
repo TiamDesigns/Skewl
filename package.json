@@ -1,8 +1,8 @@
 {
   "name": "skewl",
   "private": true,
-  "version": "1.2.0",
-  "description": "Skewl — Multi-course interactive desktop study studio featuring ELG 2138 Circuit Theory I",
+  "version": "1.5.1",
+  "description": "Skewl — Multi-course interactive desktop study studio featuring ELG 2138 Circuit Theory I & CEG 3136 Computer Architecture II",
   "author": "Skewl",
   "type": "module",
   "main": "electron/main.cjs",
@@ -17,7 +17,11 @@
     "desktop:build": "npm run build && electron-builder --win",
     "android:sync": "npm run build && npx cap sync android",
     "android:build": "npm run build && node scripts/build-android-apk.cjs",
-    "tablet": "npm run build && node scripts/tablet-server.cjs"
+    "tablet": "npm run build && node scripts/tablet-server.cjs",
+    "version:fix": "node scripts/version.cjs --bump=fix",
+    "version:feature": "node scripts/version.cjs --bump=feature",
+    "version:major": "node scripts/version.cjs --bump=major",
+    "release:all": "npm run android:build && npm run desktop:build"
   },
   "build": {
     "appId": "app.skewl.desktop",
@@ -65,6 +69,7 @@
   "dependencies": {
     "@capacitor/android": "^8.6.2",
     "@capacitor/core": "^8.6.2",
+    "@capacitor/local-notifications": "^8.3.1",
     "katex": "^0.16.21",
     "lucide-react": "^0.475.0",
     "mathjs": "^14.2.1",

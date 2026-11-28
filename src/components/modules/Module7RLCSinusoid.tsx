@@ -1,17 +1,31 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, CheckCircle2, RefreshCw, Waves, XCircle } from 'lucide-react';
+import { Activity, ArrowRight, CheckCircle2, RefreshCw, Waves, XCircle } from 'lucide-react';
 import {
   generateMod7DampingProblem,
   generateMod7RLCSinusoidProblem,
   type Mod7DampingProblem,
   type Mod7RLCSinusoidProblem,
 } from '../../engine/circuitGenerators';
-import { formatCleanNumber, getDifficultyTier, isNumericClose, normalizeAngleDeg, pickNaturalVariety } from '../../engine/curriculum';
+import {
+  formatCleanNumber,
+  getDifficultyTier,
+  isNumericClose,
+  pickNaturalVariety,
+} from '../../engine/curriculum';
 import { solveCircuit } from '../../engine/solver';
+import type { DifficultyTier } from '../../engine/types';
+import { EngText } from '../common/EngText';
+import { LyryxStepper, type LyryxStepDef } from '../common/LyryxStepper';
+import { MathTex } from '../common/MathTex';
 import type { ModuleTrainerProps } from '../common/ModuleProps';
 import { CircuitSchematicSVG } from '../schematic/CircuitSchematicSVG';
-import { TellegenBalanceBar } from '../schematic/TellegenBalanceBar';
-import { MathTex } from '../common/MathTex';
+
+type Mod7Subject = 'phasor-rlc' | 'damping';
+
+function angleCloseDeg(a: number, b: number, tolDeg = 4): boolean {
+  const diff = ((((a - b) % 360) + 540) % 360) - 180;
+  return Math.abs(diff) <= tolDeg;
+}
 
 export const Module7RLCSinusoid: React.FC<ModuleTrainerProps> = ({
   drillTrigger,
@@ -22,12 +36,16 @@ export const Module7RLCSinusoid: React.FC<ModuleTrainerProps> = ({
   onRecordAttempt,
   onNextQuestion,
 }) => {
-  const subMode: 'phasor-rlc' | 'damping' = activeSubject === 'damping' ? 'damping' : 'phasor-rlc';
+  const subjectId: Mod7Subject = activeSubject === 'damping' ? 'damping' : 'phasor-rlc';
 
-  const [problem, setProblem] = useState<Mod7RLCSinusoidProblem>(() =>
+  const [phasorProb, setPhasorProb] = useState<Mod7RLCSinusoidProblem>(() =>
     generateMod7RLCSinusoidProblem(pickNaturalVariety(tier), tier),
   );
+  const [dampingProb, setDampingProb] = useState<Mod7DampingProblem>(() =>
+    generateMod7DampingProblem(tier),
+  );
 
+  // Phasor inputs
   const [inXL, setInXL] = useState('');
   const [inXC, setInXC] = useState('');
   const [inSrcDeg, setInSrcDeg] = useState('');
@@ -35,154 +53,490 @@ export const Module7RLCSinusoid: React.FC<ModuleTrainerProps> = ({
   const [inVoDeg, setInVoDeg] = useState('');
   const [inIoMag, setInIoMag] = useState('');
   const [inRevL, setInRevL] = useState('');
-  const [feedback, setFeedback] = useState<{ checked: boolean; correct: boolean } | null>(null);
 
-  const [dampingProblem, setDampingProblem] = useState<Mod7DampingProblem>(() =>
-    generateMod7DampingProblem(tier),
-  );
-  const [rlcChoice, setRlcChoice] = useState<'overdamped' | 'critically' | 'underdamped' | null>(null);
+  // Damping inputs
   const [rlcAlphaIn, setRlcAlphaIn] = useState('');
   const [rlcOmega0In, setRlcOmega0In] = useState('');
-  const [rlcFeedback, setRlcFeedback] = useState<{ checked: boolean; correct: boolean } | null>(null);
+  const [rlcChoice, setRlcChoice] = useState<'overdamped' | 'critically' | 'underdamped' | null>(null);
 
-  const regenerateDamping = (targetTier = tier) => {
-    setDampingProblem(generateMod7DampingProblem(targetTier));
-    setRlcChoice(null);
+  // Lyryx progressive state
+  const [stepIdx, setStepIdx] = useState(0);
+  const [stepOutcomes, setStepOutcomes] = useState<Record<number, 'passed' | 'revealed'>>({});
+  const [stepMistakes, setStepMistakes] = useState<Record<number, number>>({});
+  const [stepError, setStepError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ checked: boolean; correct: boolean } | null>(null);
+
+  const loadNew = (subj: Mod7Subject, targetTier: DifficultyTier) => {
+    if (subj === 'phasor-rlc') {
+      setPhasorProb(generateMod7RLCSinusoidProblem(pickNaturalVariety(targetTier), targetTier));
+    } else {
+      setDampingProb(generateMod7DampingProblem(targetTier));
+    }
+    setInXL('');
+    setInXC('');
+    setInSrcDeg('');
+    setInVoMag('');
+    setInVoDeg('');
+    setInIoMag('');
+    setInRevL('');
     setRlcAlphaIn('');
     setRlcOmega0In('');
-    setRlcFeedback(null);
+    setRlcChoice(null);
+    setStepIdx(0);
+    setStepOutcomes({});
+    setStepMistakes({});
+    setStepError(null);
+    setFeedback(null);
   };
 
   useEffect(() => {
-    const subjTier = getDifficultyTier(subStreaks[subMode] ?? 0);
-    if (subMode === 'phasor-rlc') {
-      setProblem(generateMod7RLCSinusoidProblem(pickNaturalVariety(subjTier), subjTier));
-      setInXL('');
-      setInXC('');
-      setInSrcDeg('');
-      setInVoMag('');
-      setInVoDeg('');
-      setInIoMag('');
-      setInRevL('');
-      setFeedback(null);
-    } else {
-      regenerateDamping(subjTier);
-    }
+    const subjTier = getDifficultyTier(subStreaks[subjectId] ?? 0);
+    loadNew(subjectId, subjTier);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [drillTrigger, subMode]);
+  }, [drillTrigger, subjectId]);
 
-  const solved = useMemo(() => solveCircuit(problem.netlist), [problem]);
+  const activeNetlist = subjectId === 'phasor-rlc' ? phasorProb.netlist : dampingProb.netlist;
+  const solved = useMemo(() => solveCircuit(activeNetlist), [activeNetlist]);
 
-  const rlcStats = useMemo(() => {
-    const { alpha, omega0, regime } = dampingProblem;
-    const diff = alpha * alpha - omega0 * omega0;
-    const pts: string[] = [];
-    const tMax = 6 / Math.max(omega0, 0.5);
-    for (let i = 0; i <= 70; i++) {
-      const t = (i / 70) * tMax;
-      let y = 0;
-      if (regime === 'underdamped') {
-        const wd = Math.sqrt(Math.max(1e-6, omega0 * omega0 - alpha * alpha));
-        y = Math.exp(-alpha * t) * (Math.cos(wd * t) + (alpha / wd) * Math.sin(wd * t));
-      } else if (regime === 'critically') {
-        y = Math.exp(-alpha * t) * (1 + alpha * t);
-      } else {
-        const sq = Math.sqrt(Math.max(0, diff));
-        const s1 = -alpha + sq;
-        const s2 = -alpha - sq;
-        y = (s2 * Math.exp(s1 * t) - s1 * Math.exp(s2 * t)) / (s2 - s1);
-      }
-      const px = 30 + (i / 70) * 260;
-      const py = 75 - y * 45;
-      pts.push(`${px.toFixed(1)},${py.toFixed(1)}`);
-    }
-    return { alpha, omega0, regime, pts: pts.join(' ') };
-  }, [dampingProblem]);
+  const recordStepMiss = (idx: number, msg: string) => {
+    setStepMistakes((m) => ({ ...m, [idx]: (m[idx] ?? 0) + 1 }));
+    setStepError(msg);
+  };
 
-  const handleVerifyPhasor = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (feedback) return;
-
-    if (problem.reverseSolve) {
-      const lx = Number(inRevL);
-      if (Number.isNaN(lx) || !inRevL) return;
-      const correct = isNumericClose(lx, problem.L * 1000, 0.04, 0.25);
-      setFeedback({ checked: true, correct });
-      onRecordAttempt('phasor-rlc', correct);
-      return;
-    }
-
-    const xlVal = Number(inXL);
-    const sDeg = Number(inSrcDeg);
-    const voM = Number(inVoMag);
-    const voD = Number(inVoDeg);
-    const ioM = Number(inIoMag);
-    if ([xlVal, sDeg, voM, voD, ioM].some(Number.isNaN) || !inXL || !inSrcDeg || !inVoMag || !inVoDeg || !inIoMag) return;
-
-    let xcOk = true;
-    if (problem.hasCap !== false) {
-      const xcVal = Number(inXC);
-      if (Number.isNaN(xcVal) || !inXC) return;
-      xcOk = isNumericClose(xcVal, Math.abs(problem.zC), 0.04, 0.12);
-    }
-
-    const angleDiff = (a: number, b: number) => Math.abs(normalizeAngleDeg(a - b));
-    const correct =
-      isNumericClose(xlVal, problem.zL, 0.04, 0.12) &&
-      xcOk &&
-      angleDiff(sDeg, problem.sourcePhasorAngleDeg) <= 2.5 &&
-      isNumericClose(voM, problem.targetVoMag, 0.04, 0.12) &&
-      angleDiff(voD, problem.targetVoDeg) <= 3.5 &&
-      isNumericClose(ioM, problem.targetIoMag, 0.04, 0.08);
-
+  const finishQuestion = (finalOutcomes: Record<number, 'passed' | 'revealed'>) => {
+    const anyRevealed = Object.values(finalOutcomes).some((o) => o === 'revealed');
+    const totalMisses = Object.values(stepMistakes).reduce((a, b) => a + b, 0);
+    const correct = !anyRevealed && totalMisses <= 2;
     setFeedback({ checked: true, correct });
-    onRecordAttempt('phasor-rlc', correct);
+    onRecordAttempt(subjectId, correct);
   };
 
-  const handleVerifyDamping = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (rlcFeedback) return;
-    const a = Number(rlcAlphaIn);
-    const w = Number(rlcOmega0In);
-    if (!rlcChoice || Number.isNaN(a) || Number.isNaN(w) || !rlcAlphaIn || !rlcOmega0In) return;
-    const correct =
-      rlcChoice === rlcStats.regime &&
-      isNumericClose(a, rlcStats.alpha, 0.04, 0.08) &&
-      isNumericClose(w, rlcStats.omega0, 0.04, 0.08);
-    setRlcFeedback({ checked: true, correct });
-    onRecordAttempt('damping', correct);
+  const advanceStep = (
+    idx: number,
+    outcome: 'passed' | 'revealed',
+    totalSteps: number,
+  ) => {
+    const nextOutcomes = { ...stepOutcomes, [idx]: outcome };
+    setStepOutcomes(nextOutcomes);
+    setStepError(null);
+    if (idx + 1 >= totalSteps) {
+      setStepIdx(totalSteps);
+      finishQuestion(nextOutcomes);
+    } else {
+      setStepIdx(idx + 1);
+    }
   };
+
+  const statusOf = (idx: number): LyryxStepDef['status'] => {
+    if (stepOutcomes[idx]) return stepOutcomes[idx];
+    if (idx === stepIdx && !feedback) return 'active';
+    return 'locked';
+  };
+
+  const buildSteps = (): LyryxStepDef[] => {
+    if (subjectId === 'damping') {
+      const total = 2;
+      return [
+        {
+          id: 'm7-dmp-freq',
+          title: 'Compute Neper Frequency α & Resonant Frequency ω₀',
+          subtitle: dampingProb.promptNote,
+          status: statusOf(0),
+          summary: `α=${formatCleanNumber(dampingProb.alpha, 2)}, ω₀=${formatCleanNumber(dampingProb.omega0, 2)} rad/s`,
+          errorMessage: stepIdx === 0 ? stepError : null,
+          renderBody: () => (
+            <div className="grid grid-cols-2 gap-2.5 text-xs">
+              <div>
+                <label className="block font-bold mb-1">
+                  <EngText text="α [Np/s]" />
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  disabled={statusOf(0) !== 'active'}
+                  value={rlcAlphaIn}
+                  onChange={(e) => setRlcAlphaIn(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-lg border-[1.5px] skewl-surface-soft font-mono-eng tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block font-bold mb-1">
+                  <EngText text="ω₀ [rad/s]" />
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  disabled={statusOf(0) !== 'active'}
+                  value={rlcOmega0In}
+                  onChange={(e) => setRlcOmega0In(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-lg border-[1.5px] skewl-surface-soft font-mono-eng tabular-nums"
+                />
+              </div>
+            </div>
+          ),
+          onCheck: () => {
+            const a = Number(rlcAlphaIn);
+            const w0 = Number(rlcOmega0In);
+            if (!rlcAlphaIn.trim() || !rlcOmega0In.trim() || Number.isNaN(a) || Number.isNaN(w0)) {
+              recordStepMiss(0, 'Enter both α and ω₀.');
+              return;
+            }
+            const ok =
+              isNumericClose(a, dampingProb.alpha, 0.04, 0.1) &&
+              isNumericClose(w0, dampingProb.omega0, 0.04, 0.1);
+            if (ok) advanceStep(0, 'passed', total);
+            else {
+              recordStepMiss(
+                0,
+                dampingProb.topology === 'series'
+                  ? 'Remember: Series RLC has α = R / (2L) and ω₀ = 1 / √(LC).'
+                  : 'Remember: Parallel RLC has α = 1 / (2RC) and ω₀ = 1 / √(LC).',
+              );
+            }
+          },
+          onRevealAndContinue: () => {
+            setRlcAlphaIn(String(formatCleanNumber(dampingProb.alpha, 3)));
+            setRlcOmega0In(String(formatCleanNumber(dampingProb.omega0, 3)));
+            advanceStep(0, 'revealed', total);
+          },
+        },
+        {
+          id: 'm7-dmp-regime',
+          title: 'Classify Second-Order Damping Regime',
+          subtitle: 'Compare α against ω₀ to classify the natural transient response.',
+          status: statusOf(1),
+          summary: dampingProb.regime,
+          errorMessage: stepIdx === 1 ? stepError : null,
+          renderBody: () => (
+            <div className="grid grid-cols-3 gap-2 text-xs">
+              {(
+                [
+                  ['overdamped', 'Overdamped', 'α > ω₀'],
+                  ['critically', 'Critically', 'α = ω₀'],
+                  ['underdamped', 'Underdamped', 'α < ω₀'],
+                ] as const
+              ).map(([val, lbl, cond]) => (
+                <button
+                  key={val}
+                  type="button"
+                  disabled={statusOf(1) !== 'active'}
+                  onClick={() => setRlcChoice(val)}
+                  style={
+                    rlcChoice === val
+                      ? { borderColor: 'var(--accent-gold)', backgroundColor: 'var(--bg-surface-soft)', color: 'var(--accent-gold)' }
+                      : undefined
+                  }
+                  className={`p-2.5 skewl-tactile-btn text-center ${
+                    rlcChoice === val ? '' : 'skewl-surface opacity-85'
+                  }`}
+                >
+                  <div className="font-bold">{lbl}</div>
+                  <div className="text-[10px] font-mono-eng opacity-75">{cond}</div>
+                </button>
+              ))}
+            </div>
+          ),
+          onCheck: () => {
+            if (!rlcChoice) {
+              recordStepMiss(1, 'Select one damping regime.');
+              return;
+            }
+            if (rlcChoice === dampingProb.regime) advanceStep(1, 'passed', total);
+            else {
+              recordStepMiss(
+                1,
+                `Compare your α = ${formatCleanNumber(dampingProb.alpha, 2)} with ω₀ = ${formatCleanNumber(dampingProb.omega0, 2)}.`,
+              );
+            }
+          },
+          onRevealAndContinue: () => {
+            setRlcChoice(dampingProb.regime);
+            advanceStep(1, 'revealed', total);
+          },
+        },
+      ];
+    }
+
+    if (phasorProb.reverseSolve) {
+      const targetLmH = phasorProb.L * 1000;
+      return [
+        {
+          id: 'm7-rev-l',
+          title: 'Back-Solve Unknown Inductance L_x',
+          subtitle: `Given ω = ${phasorProb.omega} rad/s and measured |V_o| = ${formatCleanNumber(phasorProb.targetVoMag, 2)} V, solve for L_x.`,
+          status: statusOf(0),
+          summary: `L_x = ${formatCleanNumber(targetLmH, 2)} mH (${formatCleanNumber(phasorProb.L, 4)} H)`,
+          errorMessage: stepIdx === 0 ? stepError : null,
+          renderBody: () => (
+            <div>
+              <label className="block text-xs font-bold mb-1" style={{ color: 'var(--accent-terracotta)' }}>
+                <EngText text="Unknown Inductance L_x [mH]" />
+              </label>
+              <input
+                type="number"
+                step="any"
+                disabled={statusOf(0) !== 'active'}
+                value={inRevL}
+                onChange={(e) => setInRevL(e.target.value)}
+                className="w-full px-2.5 py-2 rounded-lg border-[1.5px] skewl-surface-soft font-mono-eng tabular-nums text-xs"
+              />
+            </div>
+          ),
+          onCheck: () => {
+            const val = Number(inRevL);
+            if (!inRevL.trim() || Number.isNaN(val)) {
+              recordStepMiss(0, 'Enter L_x in mH.');
+              return;
+            }
+            if (isNumericClose(val, targetLmH, 0.05, 0.5)) advanceStep(0, 'passed', 1);
+            else recordStepMiss(0, 'Set up the phasor divider/nodal equation with Z_L = jωL_x and solve for L_x = X_L/ω.');
+          },
+          onRevealAndContinue: () => {
+            setInRevL(String(formatCleanNumber(targetLmH, 3)));
+            advanceStep(0, 'revealed', 1);
+          },
+        },
+      ];
+    }
+
+    const total = 4;
+    const hasCap = phasorProb.hasCap !== false;
+    return [
+      {
+        id: 'm7-src-angle',
+        title: 'Convert Source Waveform to Cosine Reference Phasor',
+        subtitle: `Read ω = ${phasorProb.omega} rad/s and convert sin(ωt + θ) → cos(ωt + θ − 90°) if the source is a sine.`,
+        status: statusOf(0),
+        summary: `∠V_s = ${phasorProb.sourcePhasorAngleDeg}°`,
+        errorMessage: stepIdx === 0 ? stepError : null,
+        renderBody: () => (
+          <div className="text-xs">
+            <label className="block font-bold mb-1">
+              <EngText text="Source Phasor Angle ∠V_s [deg]" />
+            </label>
+            <input
+              type="number"
+              step="any"
+              disabled={statusOf(0) !== 'active'}
+              value={inSrcDeg}
+              onChange={(e) => setInSrcDeg(e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded-lg border-[1.5px] skewl-surface-soft font-mono-eng tabular-nums"
+            />
+          </div>
+        ),
+        onCheck: () => {
+          const deg = Number(inSrcDeg);
+          if (!inSrcDeg.trim() || Number.isNaN(deg)) {
+            recordStepMiss(0, 'Enter source phasor angle in degrees.');
+            return;
+          }
+          if (angleCloseDeg(deg, phasorProb.sourcePhasorAngleDeg, 3)) {
+            advanceStep(0, 'passed', total);
+          } else {
+            recordStepMiss(0, 'Subtract 90° when converting sin(...) to cosine phasor reference.');
+          }
+        },
+        onRevealAndContinue: () => {
+          setInSrcDeg(String(phasorProb.sourcePhasorAngleDeg));
+          advanceStep(0, 'revealed', total);
+        },
+      },
+      {
+        id: 'm7-reactance',
+        title: `Compute Reactive Impedances at ω = ${phasorProb.omega} rad/s`,
+        subtitle: `Calculate X_L = ωL${hasCap ? ' and X_C = 1/(ωC)' : ''} magnitudes (positive Ω).`,
+        status: statusOf(1),
+        summary: `X_L=${formatCleanNumber(phasorProb.zL, 2)}Ω${hasCap ? `, X_C=${formatCleanNumber(phasorProb.zC, 2)}Ω` : ''}`,
+        errorMessage: stepIdx === 1 ? stepError : null,
+        renderBody: () => (
+          <div className={`grid ${hasCap ? 'grid-cols-2' : 'grid-cols-1'} gap-2.5 text-xs`}>
+            <div>
+              <label className="block font-bold mb-1">
+                <EngText text="|X_L| = ωL [Ω]" />
+              </label>
+              <input
+                type="number"
+                step="any"
+                disabled={statusOf(1) !== 'active'}
+                value={inXL}
+                onChange={(e) => setInXL(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded-lg border-[1.5px] skewl-surface-soft font-mono-eng tabular-nums"
+              />
+            </div>
+            {hasCap && (
+              <div>
+                <label className="block font-bold mb-1">
+                  <EngText text="|X_C| = 1/(ωC) [Ω]" />
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  disabled={statusOf(1) !== 'active'}
+                  value={inXC}
+                  onChange={(e) => setInXC(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-lg border-[1.5px] skewl-surface-soft font-mono-eng tabular-nums"
+                />
+              </div>
+            )}
+          </div>
+        ),
+        onCheck: () => {
+          const xl = Number(inXL);
+          const xc = Number(inXC);
+          if (!inXL.trim() || Number.isNaN(xl)) {
+            recordStepMiss(1, 'Enter |X_L|.');
+            return;
+          }
+          if (hasCap && (!inXC.trim() || Number.isNaN(xc))) {
+            recordStepMiss(1, 'Enter |X_C| as well.');
+            return;
+          }
+          const ok =
+            isNumericClose(xl, phasorProb.zL, 0.04, 0.15) &&
+            (!hasCap || isNumericClose(xc, phasorProb.zC, 0.04, 0.15));
+          if (ok) advanceStep(1, 'passed', total);
+          else recordStepMiss(1, 'Remember: Z_L = +jωL and Z_C = 1/(jωC) = −j/(ωC).');
+        },
+        onRevealAndContinue: () => {
+          setInXL(String(formatCleanNumber(phasorProb.zL, 3)));
+          if (hasCap) setInXC(String(formatCleanNumber(phasorProb.zC, 3)));
+          advanceStep(1, 'revealed', total);
+        },
+      },
+      {
+        id: 'm7-vo',
+        title: 'Solve Output Voltage Phasor V_o',
+        subtitle: 'Apply AC voltage divider / phasor nodal analysis to find |V_o| and ∠V_o.',
+        status: statusOf(2),
+        summary: `|V_o|=${formatCleanNumber(phasorProb.targetVoMag, 2)}V ∠${formatCleanNumber(phasorProb.targetVoDeg, 1)}°`,
+        errorMessage: stepIdx === 2 ? stepError : null,
+        renderBody: () => (
+          <div className="grid grid-cols-2 gap-2.5 text-xs">
+            <div>
+              <label className="block font-bold mb-1">
+                <EngText text="|V_o| [V]" />
+              </label>
+              <input
+                type="number"
+                step="any"
+                disabled={statusOf(2) !== 'active'}
+                value={inVoMag}
+                onChange={(e) => setInVoMag(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded-lg border-[1.5px] skewl-surface-soft font-mono-eng tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block font-bold mb-1">
+                <EngText text="∠V_o [deg]" />
+              </label>
+              <input
+                type="number"
+                step="any"
+                disabled={statusOf(2) !== 'active'}
+                value={inVoDeg}
+                onChange={(e) => setInVoDeg(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded-lg border-[1.5px] skewl-surface-soft font-mono-eng tabular-nums"
+              />
+            </div>
+          </div>
+        ),
+        onCheck: () => {
+          const mag = Number(inVoMag);
+          const deg = Number(inVoDeg);
+          if (!inVoMag.trim() || !inVoDeg.trim() || Number.isNaN(mag) || Number.isNaN(deg)) {
+            recordStepMiss(2, 'Enter both |V_o| and ∠V_o.');
+            return;
+          }
+          const ok =
+            isNumericClose(mag, phasorProb.targetVoMag, 0.05, 0.2) &&
+            angleCloseDeg(deg, phasorProb.targetVoDeg, 4);
+          if (ok) advanceStep(2, 'passed', total);
+          else recordStepMiss(2, 'Check complex impedance addition/division in phasor domain.');
+        },
+        onRevealAndContinue: () => {
+          setInVoMag(String(formatCleanNumber(phasorProb.targetVoMag, 3)));
+          setInVoDeg(String(formatCleanNumber(phasorProb.targetVoDeg, 1)));
+          advanceStep(2, 'revealed', total);
+        },
+      },
+      {
+        id: 'm7-io',
+        title: 'Solve Load Current Magnitude |I_o|',
+        subtitle: phasorProb.tier >= 5 ? 'Compute |I_o| = |V_o| / |R₄ + Z_C2|.' : 'Compute |I_o| = |V_o| / R_load.',
+        status: statusOf(3),
+        summary: `|I_o|=${formatCleanNumber(phasorProb.targetIoMag, 2)} A`,
+        errorMessage: stepIdx === 3 ? stepError : null,
+        renderBody: () => (
+          <div className="text-xs">
+            <label className="block font-bold mb-1">
+              <EngText text="|I_o| [A]" />
+            </label>
+            <input
+              type="number"
+              step="any"
+              disabled={statusOf(3) !== 'active'}
+              value={inIoMag}
+              onChange={(e) => setInIoMag(e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded-lg border-[1.5px] skewl-surface-soft font-mono-eng tabular-nums"
+            />
+          </div>
+        ),
+        onCheck: () => {
+          const mag = Number(inIoMag);
+          if (!inIoMag.trim() || Number.isNaN(mag)) {
+            recordStepMiss(3, 'Enter |I_o| in Amperes.');
+            return;
+          }
+          if (isNumericClose(mag, phasorProb.targetIoMag, 0.05, 0.1)) {
+            advanceStep(3, 'passed', total);
+          } else {
+            recordStepMiss(3, 'Divide |V_o| by load resistance R_L (or check complex branch current).');
+          }
+        },
+        onRevealAndContinue: () => {
+          setInIoMag(String(formatCleanNumber(phasorProb.targetIoMag, 3)));
+          advanceStep(3, 'revealed', total);
+        },
+      },
+    ];
+  };
+
+  const lyryxSteps = buildSteps();
 
   return (
-    <div className="grid grid-cols-1 @[920px]:grid-cols-12 gap-5 items-start">
+    <div className="grid grid-cols-1 @[920px]:grid-cols-12 gap-5">
       <div className="@[920px]:col-span-7 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 skewl-card p-2.5">
-          <div className="flex flex-wrap gap-1.5">
-            <button
-              type="button"
-              onClick={() => onSelectSubject('phasor-rlc')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 skewl-tactile-btn text-xs font-bold ${
-                subMode === 'phasor-rlc' ? 'skewl-accent-bg text-white' : 'skewl-surface-soft opacity-80 hover:opacity-100'
-              }`}
-            >
-              <Waves className="w-3.5 h-3.5" />
-              <span>1. Sinusoidal RLC Phasor Network</span>
-              <span className="font-mono-eng tabular-nums text-[10px] opacity-85">
-                ({Math.min(subStreaks['phasor-rlc'] ?? 0, 5)}/5)
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onSelectSubject('damping')}
-              className={`px-3 py-1.5 skewl-tactile-btn text-xs font-bold flex items-center gap-1.5 ${
-                subMode === 'damping' ? 'skewl-accent-bg text-white' : 'skewl-surface-soft opacity-80 hover:opacity-100'
-              }`}
-            >
-              <span>2. Second-Order RLC (α vs. ω₀)</span>
-              <span className="font-mono-eng tabular-nums text-[10px] opacity-85">
-                ({Math.min(subStreaks['damping'] ?? 0, 5)}/5)
-              </span>
-            </button>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap gap-2">
+            {(
+              [
+                ['phasor-rlc', '1. Sinusoidal RLC Phasor'],
+                ['damping', '2. Second-Order (α vs ω₀)'],
+              ] as const
+            ).map(([k, lbl]) => {
+              const sStreak = subStreaks[k] ?? 0;
+              return (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => onSelectSubject(k)}
+                  style={
+                    subjectId === k
+                      ? { borderColor: 'var(--accent)', backgroundColor: 'var(--bg-surface-soft)', color: 'var(--accent)' }
+                      : undefined
+                  }
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 skewl-tactile-btn text-xs font-bold ${
+                    subjectId === k ? '' : 'skewl-surface opacity-75 hover:opacity-100'
+                  }`}
+                >
+                  {k === 'phasor-rlc' ? <Waves className="w-3.5 h-3.5" /> : <Activity className="w-3.5 h-3.5" />}
+                  <span>{lbl}</span>
+                  <span className="font-mono-eng tabular-nums text-[10px] opacity-85">
+                    ({Math.min(sStreak, 5)}/5)
+                  </span>
+                </button>
+              );
+            })}
           </div>
           <button
             type="button"
@@ -194,265 +548,71 @@ export const Module7RLCSinusoid: React.FC<ModuleTrainerProps> = ({
           </button>
         </div>
 
-        {subMode === 'phasor-rlc' ? (
-          <>
-            <CircuitSchematicSVG
-              netlist={problem.netlist}
-              solved={solved}
-              showSolvedValues={Boolean(feedback?.correct)}
-            />
-            <TellegenBalanceBar
-              solved={solved}
-              lockedMessage={
-                feedback?.checked
-                  ? undefined
-                  : 'Solve the sinusoidal steady-state phasors to unlock complex power conservation.'
-              }
-            />
-          </>
-        ) : (
-          <div className="space-y-4">
-            <CircuitSchematicSVG netlist={dampingProblem.netlist} />
-            <div className="skewl-card p-4 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-base font-display-ghibli font-bold">
-                  {dampingProblem.netlist.title}
-                </h3>
-                <span className="text-[11px] font-mono-eng font-bold uppercase opacity-75">
-                  {dampingProblem.topology} RLC
-                </span>
-              </div>
-              <p className="text-xs opacity-80">{dampingProblem.promptNote}</p>
-              {rlcFeedback?.checked ? (
-                <svg viewBox="0 0 320 130" className="w-full h-40 rounded-lg skewl-plaque">
-                  <line x1={30} y1={75} x2={300} y2={75} className="stroke-slate-400" strokeWidth={1.2} />
-                  <line x1={30} y1={15} x2={30} y2={115} className="stroke-slate-400" strokeWidth={1.2} />
-                  <polyline points={rlcStats.pts} fill="none" stroke="#88B88E" strokeWidth={2.5} />
-                  <text x={295} y={24} textAnchor="end" fill="#D4A359" className="text-[10px] font-mono-eng font-bold uppercase">
-                    {rlcStats.regime}
-                  </text>
-                </svg>
-              ) : (
-                <div className="skewl-plaque p-6 text-center text-xs opacity-80">
-                  Compute R_eq, α, and ω₀ from the schematic to classify the damping regime and unlock the waveform plot.
-                </div>
-              )}
-            </div>
-          </div>
-        )}
+        <CircuitSchematicSVG
+          netlist={activeNetlist}
+          solved={solved}
+          showSolvedValues={Boolean(feedback?.checked)}
+        />
       </div>
 
-      {/* Right Pane */}
       <div className="@[920px]:col-span-5 space-y-4">
-        {subMode === 'phasor-rlc' ? (
-          <div className="skewl-card p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-display-ghibli font-bold">
-                RLC Sinusoidal Steady-State (ω = {problem.omega} rad/s)
-              </h3>
-            </div>
+        <div className="skewl-card p-5 space-y-4">
+          <h3 className="text-lg font-display-ghibli font-bold">
+            {subjectId === 'damping'
+              ? `Second-Order RLC Natural Response (Tier ${dampingProb.tier})`
+              : `Phasor Steady-State Network (Tier ${phasorProb.tier})`}
+          </h3>
 
-            <div className="p-3 skewl-parchment text-xs">
-              <MathTex tex="Z_L = j\omega L,\quad Z_C = \frac{1}{j\omega C} = -j\frac{1}{\omega C}" block />
-            </div>
-
-            <form onSubmit={handleVerifyPhasor} className="space-y-3 text-xs">
-              {problem.reverseSolve ? (
-                <div className="space-y-2.5">
-                  <div
-                    className="p-3 skewl-plaque font-mono-eng tabular-nums font-semibold"
-                    style={{ borderColor: 'var(--accent-gold)', color: 'var(--accent-gold)' }}
-                  >
-                    Measured V_o = {problem.targetVoMag.toFixed(2)} ∠ {problem.targetVoDeg.toFixed(1)}° V
-                  </div>
-                  <label className="block font-bold">
-                    Solve backward for <span className="font-mono-eng" style={{ color: 'var(--accent-terracotta)' }}>L_x</span> (in mH):
-                  </label>
-                  <input type="number" step="any" disabled={Boolean(feedback)} value={inRevL} onChange={(e) => setInRevL(e.target.value)} className="w-full px-3 py-2 rounded-lg border-[1.5px] skewl-surface-soft text-sm font-mono-eng tabular-nums" />
-                </div>
-              ) : (
-                <>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="block font-bold mb-1">1a. X_L = ωL (Ω)</label>
-                      <input type="number" step="any" disabled={Boolean(feedback)} value={inXL} onChange={(e) => setInXL(e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg border-[1.5px] skewl-surface-soft font-mono-eng tabular-nums" />
-                    </div>
-                    {problem.hasCap !== false && (
-                      <div>
-                        <label className="block font-bold mb-1">1b. |X_C| = 1/(ωC) (Ω)</label>
-                        <input type="number" step="any" disabled={Boolean(feedback)} value={inXC} onChange={(e) => setInXC(e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg border-[1.5px] skewl-surface-soft font-mono-eng tabular-nums" />
-                      </div>
-                    )}
-                  </div>
-                  <div>
-                    <label className="block font-bold mb-1">
-                      2. Source Cosine-Reference Angle ∠V_s (deg):
-                    </label>
-                    <input type="number" step="any" disabled={Boolean(feedback)} value={inSrcDeg} onChange={(e) => setInSrcDeg(e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg border-[1.5px] skewl-surface-soft font-mono-eng tabular-nums" />
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="block font-bold mb-1">3a. |V_o| Magnitude (V)</label>
-                      <input type="number" step="any" disabled={Boolean(feedback)} value={inVoMag} onChange={(e) => setInVoMag(e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg border-[1.5px] skewl-surface-soft font-mono-eng tabular-nums" />
-                    </div>
-                    <div>
-                      <label className="block font-bold mb-1">3b. ∠V_o Angle (deg)</label>
-                      <input type="number" step="any" disabled={Boolean(feedback)} value={inVoDeg} onChange={(e) => setInVoDeg(e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg border-[1.5px] skewl-surface-soft font-mono-eng tabular-nums" />
-                    </div>
-                  </div>
-                  <div>
-                    <label className="block font-bold mb-1">4. Load Current Magnitude |I_o| (A):</label>
-                    <input type="number" step="any" disabled={Boolean(feedback)} value={inIoMag} onChange={(e) => setInIoMag(e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg border-[1.5px] skewl-surface-soft font-mono-eng tabular-nums" />
-                  </div>
-                </>
-              )}
-
-              {!feedback ? (
-                <button type="submit" className="w-full py-2.5 skewl-tactile-btn skewl-accent-bg text-white font-bold">
-                  Verify RLC Phasor Solution
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={onNextQuestion}
-                  className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 skewl-tactile-btn skewl-accent-bg text-white font-bold"
-                >
-                  <span>{feedback.correct ? `Next Challenge (Tier ${tier})` : `Try Next (Tier ${tier})`}</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </form>
-
-            {feedback && (
-              <div
-                className="rounded-[10px] p-3.5 border-[1.5px] skewl-surface-soft text-xs space-y-2"
-                style={{
-                  borderColor: feedback.correct ? 'var(--accent)' : 'var(--accent-terracotta)',
-                }}
-              >
-                <div
-                  className="flex items-center gap-2 font-bold"
-                  style={{ color: feedback.correct ? 'var(--accent)' : 'var(--accent-terracotta)' }}
-                >
-                  {feedback.correct ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <XCircle className="w-4 h-4 shrink-0" />}
-                  <span>{feedback.correct ? 'Exact steady-state RLC phasor match!' : 'Solution Summary:'}</span>
-                </div>
-                <div className="font-mono-eng tabular-nums text-[11px] space-y-0.5">
-                  <div>
-                    Z_L = j{problem.zL} Ω{problem.hasCap !== false ? `, Z_C = −j${Math.abs(problem.zC)} Ω` : ''}, V_s = {problem.sourceMag}∠{problem.sourcePhasorAngleDeg}° V
-                  </div>
-                  <div>V_o = {formatCleanNumber(problem.targetVoMag, 2)}∠{formatCleanNumber(problem.targetVoDeg, 1)}° V, |I_o| = {formatCleanNumber(problem.targetIoMag, 2)} A</div>
-                  {problem.reverseSolve && <div>L_x = {(problem.L * 1000).toFixed(2)} mH</div>}
-                </div>
-                {!feedback.correct && (
-                  <div className="skewl-parchment p-3 space-y-1 text-[11px]">
-                    <div className="font-display-ghibli font-bold text-xs">Why &amp; Phasor Steps:</div>
-                    <p>• <strong>Step 1 (Cosine phasor):</strong> {problem.sourceFunc === 'sin' ? `Convert sin to cos by subtracting 90°: ${problem.sourceTimeAngleDeg}° − 90° = ${problem.sourcePhasorAngleDeg}°.` : `Source is already cosine: ∠V_s = ${problem.sourcePhasorAngleDeg}°.`}</p>
-                    <p>• <strong>Step 2 (Impedances at ω = {problem.omega} rad/s):</strong> Z_L = jωL = j{problem.zL} Ω{problem.hasCap !== false ? ` and Z_C = −j/(ωC) = −j${Math.abs(problem.zC)} Ω` : ''}.</p>
-                    <p>• <strong>Step 3 (Complex nodal/divider solve):</strong> V_o = <strong>{problem.targetVoMag.toFixed(2)}∠{problem.targetVoDeg.toFixed(1)}° V</strong> and |I_o| = <strong>{problem.targetIoMag.toFixed(3)} A</strong>.</p>
-                  </div>
-                )}
-              </div>
-            )}
+          <div className="p-3 skewl-parchment">
+            <MathTex
+              tex={
+                subjectId === 'damping'
+                  ? '\\alpha_{\\text{series}}=\\frac{R}{2L},\\; \\alpha_{\\text{parallel}}=\\frac{1}{2RC},\\; \\omega_0=\\frac{1}{\\sqrt{LC}}'
+                  : 'Z_L = j\\omega L,\\quad Z_C = \\frac{1}{j\\omega C} = -j\\frac{1}{\\omega C},\\quad \\sin(\\omega t+\\theta)=\\cos(\\omega t+\\theta-90^\\circ)'
+              }
+              block
+            />
           </div>
-        ) : (
-          <div className="skewl-card p-5 space-y-4">
-            <h3 className="text-lg font-display-ghibli font-bold">
-              Second-Order RLC Classification (Tier {dampingProblem.tier})
-            </h3>
-            <div className="p-3 skewl-parchment text-xs">
-              <MathTex
-                tex={
-                  dampingProblem.topology === 'series'
-                    ? '\\alpha = \\frac{R_{\\text{eq}}}{2L_{\\text{eq}}},\\quad \\omega_0 = \\frac{1}{\\sqrt{L_{\\text{eq}} C_{\\text{eq}}}}'
-                    : '\\alpha = \\frac{1}{2R_{\\text{eq}} C_{\\text{eq}}},\\quad \\omega_0 = \\frac{1}{\\sqrt{L_{\\text{eq}} C_{\\text{eq}}}}'
-                }
-                block
-              />
-            </div>
 
-            <form onSubmit={handleVerifyDamping} className="space-y-3 text-xs">
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block font-bold mb-1">α (Np/s)</label>
-                  <input type="number" step="any" disabled={Boolean(rlcFeedback)} value={rlcAlphaIn} onChange={(e) => setRlcAlphaIn(e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg border-[1.5px] skewl-surface-soft font-mono-eng tabular-nums" />
-                </div>
-                <div>
-                  <label className="block font-bold mb-1">ω₀ (rad/s)</label>
-                  <input type="number" step="any" disabled={Boolean(rlcFeedback)} value={rlcOmega0In} onChange={(e) => setRlcOmega0In(e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg border-[1.5px] skewl-surface-soft font-mono-eng tabular-nums" />
-                </div>
-              </div>
+          <LyryxStepper
+            steps={lyryxSteps}
+            mistakesOnActiveStep={stepMistakes[stepIdx] ?? 0}
+            headerBadge="One Step at a Time"
+          />
 
-              <div className="grid grid-cols-3 gap-1.5">
-                {(
-                  [
-                    ['overdamped', 'Overdamped'],
-                    ['critically', 'Critical'],
-                    ['underdamped', 'Underdamped'],
-                  ] as const
-                ).map(([id, lbl]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    disabled={Boolean(rlcFeedback)}
-                    onClick={() => setRlcChoice(id)}
-                    style={
-                      rlcChoice === id
-                        ? { borderColor: 'var(--accent-gold)', color: 'var(--accent-gold)' }
-                        : undefined
+          {feedback && (
+            <div
+              className="rounded-[10px] p-3.5 border-[1.5px] skewl-surface-soft text-xs space-y-2.5"
+              style={{
+                borderColor: feedback.correct ? 'var(--accent)' : 'var(--accent-terracotta)',
+              }}
+            >
+              <div
+                className="flex items-center gap-2 font-bold font-mono-eng tabular-nums"
+                style={{ color: feedback.correct ? 'var(--accent)' : 'var(--accent-terracotta)' }}
+              >
+                {feedback.correct ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <XCircle className="w-4 h-4 shrink-0" />}
+                <span>
+                  <EngText
+                    text={
+                      subjectId === 'damping'
+                        ? `α=${formatCleanNumber(dampingProb.alpha, 2)}, ω₀=${formatCleanNumber(dampingProb.omega0, 2)} (${dampingProb.regime})`
+                        : `|V_o|=${formatCleanNumber(phasorProb.targetVoMag, 2)}V ∠${formatCleanNumber(phasorProb.targetVoDeg, 1)}°, |I_o|=${formatCleanNumber(phasorProb.targetIoMag, 2)}A`
                     }
-                    className={`py-2 px-2 skewl-tactile-btn skewl-surface-soft text-[11px] font-bold ${
-                      rlcChoice === id ? '' : 'opacity-80'
-                    }`}
-                  >
-                    {lbl}
-                  </button>
-                ))}
+                  />
+                </span>
               </div>
-
-              {!rlcFeedback ? (
-                <button type="submit" className="w-full py-2 skewl-tactile-btn skewl-accent-bg text-white font-bold">
-                  Verify RLC Damping
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={onNextQuestion}
-                  className="w-full inline-flex items-center justify-center gap-1.5 py-2 skewl-tactile-btn skewl-accent-bg text-white font-bold"
-                >
-                  <span>{rlcFeedback.correct ? `Next Challenge (Tier ${tier})` : `Try Next (Tier ${tier})`}</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </form>
-
-            {rlcFeedback && (
-              <div
-                className="p-3 rounded-[10px] border-[1.5px] skewl-surface-soft text-xs space-y-2"
-                style={{
-                  borderColor: rlcFeedback.correct ? 'var(--accent)' : 'var(--accent-terracotta)',
-                }}
+              <button
+                type="button"
+                onClick={onNextQuestion}
+                className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 skewl-tactile-btn skewl-accent-bg text-white font-bold"
               >
-                <div
-                  className="font-bold font-mono-eng tabular-nums"
-                  style={{ color: rlcFeedback.correct ? 'var(--accent)' : 'var(--accent-terracotta)' }}
-                >
-                  {rlcFeedback.correct
-                    ? `Correct! α=${rlcStats.alpha.toFixed(2)}, ω₀=${rlcStats.omega0.toFixed(2)} (${rlcStats.regime})`
-                    : `Expected α=${rlcStats.alpha.toFixed(2)} Np/s, ω₀=${rlcStats.omega0.toFixed(2)} rad/s → ${rlcStats.regime}`}
-                </div>
-                {!rlcFeedback.correct && (
-                  <div className="skewl-parchment p-3 space-y-1 text-[11px]">
-                    <div className="font-display-ghibli font-bold text-xs">Why &amp; Classification Derivation:</div>
-                    {dampingProblem.derivationSteps.map((s, idx) => (
-                      <p key={idx}>• {s}</p>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        )}
+                <span>{feedback.correct ? `Next Challenge (Tier ${tier})` : `Try Next (Tier ${tier})`}</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

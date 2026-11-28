@@ -110,7 +110,7 @@ export function generateMod2ResistiveProblem(
         targetUnit: 'Ω',
         expectedAnswer: R2,
         givenInfo: `v_o = ${vo.toFixed(2)} V`,
-        hintFormula: 'v_o = V_s \\frac{R_x}{R_1 + R_x}',
+        hintFormula: 'v_{\\text{out}} = V_s \\frac{R_{\\text{target}}}{R_{\\text{total}}}',
       };
     }
     return {
@@ -122,7 +122,7 @@ export function generateMod2ResistiveProblem(
       targetLabel: 'v_o',
       targetUnit: 'V',
       expectedAnswer: vo,
-      hintFormula: 'v_o = V_s \\frac{R_2}{R_1 + R_2}',
+      hintFormula: 'v_{\\text{out}} = V_s \\frac{R_{\\text{target}}}{R_{\\text{total}}}',
     };
   }
 
@@ -182,7 +182,7 @@ export function generateMod2ResistiveProblem(
         targetUnit: 'Ω',
         expectedAnswer: R2,
         givenInfo: `i_o = ${io.toFixed(2)} A`,
-        hintFormula: 'i_o = I_s \\frac{R_1}{R_1 + R_x}',
+        hintFormula: 'i_{\\text{branch}} = I_s \\frac{R_{\\text{other}}}{R_a + R_b}',
       };
     }
     return {
@@ -194,7 +194,7 @@ export function generateMod2ResistiveProblem(
       targetLabel: 'i_o',
       targetUnit: 'A',
       expectedAnswer: io,
-      hintFormula: 'i_o = I_s \\frac{R_1}{R_1 + R_2}',
+      hintFormula: 'i_{\\text{branch}} = I_s \\frac{R_{\\text{other}}}{R_a + R_b}',
     };
   }
 
@@ -327,7 +327,7 @@ export function generateMod2ResistiveProblem(
         expectedAnswer: R1,
         givenInfo: `v_o = ${vo.toFixed(2)} V`,
         hintFormula:
-          'R_{\\text{eq}} = R_2 \\parallel R_3,\\quad \\frac{v_o}{V_s} = \\frac{R_{\\text{eq}}}{R_x + R_{\\text{eq}}}',
+          'R_{\\parallel} = \\frac{R_a R_b}{R_a + R_b},\\quad v_{\\text{out}} = \\pm V_s \\frac{R_{\\text{load}}}{R_{\\text{series}} + R_{\\text{load}}}',
       };
     }
 
@@ -342,7 +342,7 @@ export function generateMod2ResistiveProblem(
       targetUnit: 'V',
       expectedAnswer: vo,
       hintFormula:
-        'R_{23} = \\frac{R_2 R_3}{R_2 + R_3},\\quad v_o = \\pm V_s \\frac{R_{23}}{R_1 + R_{23}}',
+        'R_{\\parallel} = \\frac{R_a R_b}{R_a + R_b},\\quad v_{\\text{out}} = \\pm V_s \\frac{R_{\\text{load}}}{R_{\\text{series}} + R_{\\text{load}}}',
       intermediateFields: [
         {
           id: 'req',
@@ -436,7 +436,8 @@ export function generateMod2ResistiveProblem(
         targetUnit: 'S (A/V)',
         expectedAnswer: g,
         givenInfo: `v_o = ${vo.toFixed(3)} V`,
-        hintFormula: 'v_x = v_o - V_s,\\quad \\frac{v_o}{R_1} + \\frac{v_o - V_s}{R_2} = g(v_o - V_s)',
+        hintFormula:
+          '\\sum I_{\\text{leaving}} = \\sum I_{\\text{entering}} \\quad (\\text{express control variables in terms of node voltages})',
       };
     }
 
@@ -446,17 +447,18 @@ export function generateMod2ResistiveProblem(
       netlist,
       reverseSolve: false,
       questionPrompt:
-        'MidTerm 2016 Benchmark: Write KCL at node v₁ with v_x = v_o − V_s to find node voltage v_o across R₁.',
-      targetLabel: 'v_o',
+        'MidTerm 2016 Benchmark: Write KCL at node v₁ (with v_x = v_o − V_s) to find node voltage v_o across R₁, then compute control voltage v_x across R₂.',
+      targetLabel: 'v_x',
       targetUnit: 'V',
-      expectedAnswer: vo,
-      hintFormula: '\\frac{v_o}{R_1} + \\frac{v_o - V_s}{R_2} = g v_x,\\quad v_x = v_o - V_s',
+      expectedAnswer: solved.branches['r2'].voltage.re,
+      hintFormula:
+        '\\sum I_{\\text{leaving}} = \\sum I_{\\text{entering}} \\quad (\\text{express control variables in terms of node voltages})',
       intermediateFields: [
         {
-          id: 'vx',
-          label: 'Control voltage v_x',
+          id: 'vo',
+          label: 'Node voltage v_o (across R₁)',
           unit: 'V',
-          expected: roundClean(solved.branches['r2'].voltage.re, 3),
+          expected: roundClean(vo, 3),
         },
       ],
     };
@@ -562,7 +564,7 @@ export function generateMod2ResistiveProblem(
         targetUnit: 'Ω',
         expectedAnswer: Rbot,
         givenInfo: `v₆ = ${v6.toFixed(2)} V`,
-        hintFormula: 'v_6 = V_1 - (I_6 + I_5)R_4 - (I_6 + I_5 - I_5)R_x',
+        hintFormula: '\\text{KCL: } \\sum i = 0,\\quad \\text{Ohm: } v = \\pm i R,\\quad \\text{KVL: } \\sum v = 0',
       };
     }
 
@@ -576,7 +578,7 @@ export function generateMod2ResistiveProblem(
       targetLabel: 'v₆',
       targetUnit: 'V',
       expectedAnswer: v6,
-      hintFormula: 'i_4 = -I_6 - I_5,\\; i_3 = -I_6,\\; v_6 = V_1 + v_4 + v_3',
+      hintFormula: '\\text{KCL: } \\sum i = 0,\\quad \\text{Ohm: } v = \\pm i R,\\quad \\text{KVL: } \\sum v = 0',
       intermediateFields: [
         {
           id: 'i4',
@@ -689,7 +691,7 @@ export function generateMod2ResistiveProblem(
         expectedAnswer: R2,
         givenInfo: `v_J = ${vJ.toFixed(3)} V`,
         hintFormula:
-          '\\text{KCL at node A: } \\pm J = \\frac{v_A}{R_x} + \\frac{v_A - v_3}{R_3},\\quad v_J = v_A \\pm J R_1',
+          '\\text{KCL: } \\sum I_{\\text{leaving}} = \\sum I_{\\text{entering}},\\quad \\text{then KVL along the source branch}',
       };
     }
 
@@ -703,7 +705,8 @@ export function generateMod2ResistiveProblem(
       targetLabel: 'v_J',
       targetUnit: 'V',
       expectedAnswer: vJ,
-      hintFormula: '\\frac{v_A}{R_2} + \\frac{v_A \\mp E}{R_3} = \\pm J,\\quad v_J = v_A \\pm J R_1',
+      hintFormula:
+        '\\text{KCL: } \\sum I_{\\text{leaving}} = \\sum I_{\\text{entering}},\\quad \\text{then KVL along the source branch}',
       intermediateFields: [
         {
           id: 'va',
@@ -836,7 +839,8 @@ export function generateMod2ResistiveProblem(
         targetUnit: 'V/V',
         expectedAnswer: mu,
         givenInfo: `v_o = ${vo.toFixed(3)} V`,
-        hintFormula: 'v_3 - v_2 = \\mu(v_1 - v_2),\\quad \\text{apply KCL at supernode }(2, 3)',
+        hintFormula:
+          'v_+ - v_- = (\\text{gain})\\cdot v_{\\text{ctrl}},\\quad \\sum_{\\text{supernode}} I_{\\text{leaving}} = \\sum_{\\text{supernode}} I_{\\text{entering}}',
       };
     }
 
@@ -851,7 +855,7 @@ export function generateMod2ResistiveProblem(
       targetUnit: 'V',
       expectedAnswer: vo,
       hintFormula:
-        'v_x = v_1 - v_2,\\; v_3 - v_2 = \\mu v_x,\\; \\frac{v_2 - v_1}{R_1} + \\frac{v_2}{R_2} + \\frac{v_3}{R_3} = g v_2 \\pm I_s',
+        'v_+ - v_- = (\\text{gain})\\cdot v_{\\text{ctrl}},\\quad \\sum_{\\text{supernode}} I_{\\text{leaving}} = \\sum_{\\text{supernode}} I_{\\text{entering}}',
       intermediateFields: [
         {
           id: 'v2',
@@ -956,7 +960,7 @@ export function generateMod2ResistiveProblem(
         targetUnit: 'S (A/V)',
         expectedAnswer: g,
         givenInfo: `v_o = ${vo.toFixed(2)} V`,
-        hintFormula: '\\text{KCL at } v_2: \\frac{v_2 - v_1}{R_2} + \\frac{v_2}{R_3} + g v_1 = 0',
+        hintFormula: '\\sum I_{\\text{leaving}} = \\sum I_{\\text{entering}} \\text{ at each node (substitute control variable first)}',
       };
     }
 
@@ -969,7 +973,7 @@ export function generateMod2ResistiveProblem(
       targetLabel: 'v_o',
       targetUnit: 'V',
       expectedAnswer: vo,
-      hintFormula: '\\text{Notice } v_x = v_1,\\text{ write KCL at nodes } v_1 \\text{ and } v_2.',
+      hintFormula: '\\sum I_{\\text{leaving}} = \\sum I_{\\text{entering}} \\text{ at each node (substitute control variable first)}',
       intermediateFields: [
         {
           id: 'vx',
@@ -1067,7 +1071,7 @@ export function generateMod2ResistiveProblem(
         targetUnit: 'A/A',
         expectedAnswer: beta,
         givenInfo: `v_o = ${vo.toFixed(2)} V`,
-        hintFormula: 'i_a = \\frac{v_1}{R_1},\\quad v_o = (\\beta i_a) R_2',
+        hintFormula: '\\sum I_{\\text{leaving}} = \\sum I_{\\text{entering}},\\quad v = i R',
       };
     }
 
@@ -1080,7 +1084,7 @@ export function generateMod2ResistiveProblem(
       targetLabel: 'v_o',
       targetUnit: 'V',
       expectedAnswer: vo,
-      hintFormula: '\\text{At } v_1: i_a + \\beta i_a = \\pm I_s \\implies i_a = \\frac{\\pm I_s}{1 + \\beta}',
+      hintFormula: '\\sum I_{\\text{leaving}} = \\sum I_{\\text{entering}},\\quad v = i R',
       intermediateFields: [
         {
           id: 'ia',
@@ -1179,7 +1183,7 @@ export function generateMod2ResistiveProblem(
       targetUnit: 'V/V',
       expectedAnswer: mu,
       givenInfo: `i_o = ${io.toFixed(2)} A`,
-      hintFormula: '\\text{KVL: } \\pm V_s - i_o R_1 - i_o R_2 - \\mu(i_o R_1) = 0',
+      hintFormula: '\\text{KVL: } \\sum \\Delta V_{\\text{loop}} = 0,\\quad \\text{substitute } v_{\\text{ctrl}} = i_{\\text{loop}} R_{\\text{ctrl}}',
     };
   }
 
@@ -1188,17 +1192,18 @@ export function generateMod2ResistiveProblem(
     topology,
     netlist,
     reverseSolve: false,
-    questionPrompt: 'Apply KVL around the single loop (expressing v_x = i_o R₁) to find loop current i_o.',
-    targetLabel: 'i_o',
-    targetUnit: 'A',
-    expectedAnswer: io,
-    hintFormula: 'v_x = i_o R_1,\\quad \\text{KVL: } V_{10} - i_o(R_1 + R_2) - \\mu v_x = 0',
+    questionPrompt:
+      'Apply KVL around the single loop (expressing v_x = i_o R₁) to find loop current i_o, then compute control voltage v_x across R₁.',
+    targetLabel: 'v_x',
+    targetUnit: 'V',
+    expectedAnswer: solved.branches['r1'].voltage.re,
+    hintFormula: '\\text{KVL: } \\sum \\Delta V_{\\text{loop}} = 0,\\quad \\text{substitute } v_{\\text{ctrl}} = i_{\\text{loop}} R_{\\text{ctrl}}',
     intermediateFields: [
       {
-        id: 'vx',
-        label: 'Control voltage v_x (across R₁)',
-        unit: 'V',
-        expected: roundClean(solved.branches['r1'].voltage.re, 3),
+        id: 'io',
+        label: 'Loop current i_o',
+        unit: 'A',
+        expected: roundClean(io, 3),
       },
     ],
   };

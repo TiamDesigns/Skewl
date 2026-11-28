@@ -12,8 +12,6 @@ import {
   HelpCircle,
   Lightbulb,
   ListChecks,
-  Pause,
-  Play,
   RefreshCw,
   Sigma,
   Sparkles,
@@ -33,6 +31,7 @@ import {
 import { solveCircuit } from '../../engine/solver';
 import type { ModuleId } from '../../engine/types';
 import { CircuitSchematicSVG } from '../schematic/CircuitSchematicSVG';
+import { EngText } from './EngText';
 import { MathTex } from './MathTex';
 
 interface SectionLessonViewProps {
@@ -71,7 +70,9 @@ const RatePlotGraphic: React.FC<{ plot: Mod1RatePlot }> = ({ plot }) => {
 
   return (
     <div className="skewl-plaque p-3 space-y-1.5">
-      <div className="text-[11px] font-mono-eng font-bold opacity-80">{plot.title}</div>
+      <div className="text-[11px] font-mono-eng font-bold opacity-80">
+        <EngText text={plot.title} />
+      </div>
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full max-w-[460px] h-auto overflow-visible">
         <line x1={padL} y1={padT} x2={padL} y2={H - padB} stroke="currentColor" strokeOpacity={0.35} />
         <line x1={padL} y1={zeroY} x2={W - padR} y2={zeroY} stroke="currentColor" strokeOpacity={0.45} />
@@ -118,7 +119,7 @@ const RatePlotGraphic: React.FC<{ plot: Mod1RatePlot }> = ({ plot }) => {
   );
 };
 
-const AnimatedConceptVisual: React.FC<{
+const ConceptDiagramVisual: React.FC<{
   kind: 'charge-integral' | 'damping-compare' | 'power-triangle';
   step: number;
 }> = ({ kind, step }) => {
@@ -287,9 +288,8 @@ export const SectionLessonView: React.FC<SectionLessonViewProps> = ({
     [moduleId, subjectId],
   );
 
-  // Animation walkthrough playback state
+  // Self-paced step-by-step walkthrough index (no auto-play timer)
   const [animIdx, setAnimIdx] = useState(0);
-  const [animPlaying, setAnimPlaying] = useState(true);
 
   // Worked examples state (3 tiers + seed refresh + progressive step reveal)
   const [exampleTier, setExampleTier] = useState<ExampleTier>(1);
@@ -306,7 +306,6 @@ export const SectionLessonView: React.FC<SectionLessonViewProps> = ({
 
   useEffect(() => {
     setAnimIdx(0);
-    setAnimPlaying(true);
     setExampleTier(1);
     setRevealedSteps(1);
     setGuidedChoiceById({});
@@ -314,14 +313,6 @@ export const SectionLessonView: React.FC<SectionLessonViewProps> = ({
     setGuidedStatusById({});
     setGuidedHintOpenById({});
   }, [moduleId, subjectId]);
-
-  useEffect(() => {
-    if (!animPlaying || walkthrough.frames.length <= 1) return;
-    const id = window.setInterval(() => {
-      setAnimIdx((prev) => (prev + 1) % walkthrough.frames.length);
-    }, 2600);
-    return () => window.clearInterval(id);
-  }, [animPlaying, walkthrough.frames.length]);
 
   const examplesByTier = useMemo(() => {
     void exampleSeed;
@@ -397,7 +388,7 @@ export const SectionLessonView: React.FC<SectionLessonViewProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* Sticky-Free Chapter Title & Section Navigation Banner */}
+      {/* Chapter Title & Section Navigation Banner */}
       <div className="skewl-card p-4 sm:p-5 space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
@@ -406,18 +397,22 @@ export const SectionLessonView: React.FC<SectionLessonViewProps> = ({
                 className="px-2 py-0.5 rounded border font-bold uppercase"
                 style={{ borderColor: 'var(--accent-gold)', color: 'var(--accent-gold)' }}
               >
-                Quest {moduleNumber} · {subjectLabel}
+                Quest {moduleNumber} · <EngText text={subjectLabel} />
               </span>
               <span className="opacity-70">Streak: {streak}</span>
               {lesson.textbookRef && (
                 <span className="inline-flex items-center gap-1 opacity-80">
                   <BookOpen className="w-3 h-3" />
-                  {lesson.textbookRef}
+                  <EngText text={lesson.textbookRef} />
                 </span>
               )}
             </div>
-            <h2 className="text-lg sm:text-xl font-display-ghibli font-bold">{lesson.title}</h2>
-            <p className="text-xs sm:text-sm opacity-80">{lesson.subtitle}</p>
+            <h2 className="text-lg sm:text-xl font-display-ghibli font-bold">
+              <EngText text={lesson.title} />
+            </h2>
+            <p className="text-xs sm:text-sm opacity-80">
+              <EngText text={lesson.subtitle} />
+            </p>
           </div>
 
           <button
@@ -433,7 +428,7 @@ export const SectionLessonView: React.FC<SectionLessonViewProps> = ({
         <div className="flex flex-wrap gap-1.5 pt-1">
           {[
             ['lesson-reading', '1. Chapter Reading'],
-            ['lesson-animation', '2. Animated Simplification'],
+            ['lesson-animation', '2. Step-by-Step Walkthrough'],
             ['lesson-examples', '3. Worked Examples (3)'],
             ['lesson-guided', '4. Guided Exercise (No Penalty)'],
           ].map(([anchorId, label]) => (
@@ -456,18 +451,20 @@ export const SectionLessonView: React.FC<SectionLessonViewProps> = ({
           <h3 className="text-base font-display-ghibli font-bold">1. Textbook Grounding &amp; Key Theory</h3>
         </div>
 
-        <div className="skewl-plaque p-3.5 text-xs sm:text-sm leading-relaxed">{lesson.summary}</div>
+        <div className="skewl-plaque p-3.5 text-xs sm:text-sm leading-relaxed">
+          <EngText text={lesson.summary} />
+        </div>
 
         {lesson.readingSections && lesson.readingSections.length > 0 && (
           <div className="space-y-3">
             {lesson.readingSections.map((sec, idx) => (
               <div key={idx} className="skewl-plaque p-3.5 space-y-2.5">
                 <h4 className="text-sm font-display-ghibli font-bold" style={{ color: 'var(--accent-gold)' }}>
-                  {sec.heading}
+                  <EngText text={sec.heading} />
                 </h4>
                 {sec.paragraphs.map((p, pIdx) => (
                   <p key={pIdx} className="text-xs sm:text-sm leading-relaxed opacity-90">
-                    {p}
+                    <EngText text={p} />
                   </p>
                 ))}
                 {sec.formula && (
@@ -476,10 +473,14 @@ export const SectionLessonView: React.FC<SectionLessonViewProps> = ({
                     style={{ borderColor: 'var(--border-color)' }}
                   >
                     <div className="text-[10px] font-mono-eng uppercase font-bold opacity-70">
-                      {sec.formula.label}
+                      <EngText text={sec.formula.label} />
                     </div>
                     <MathTex tex={sec.formula.tex} block />
-                    {sec.formula.note && <p className="text-[11px] opacity-75">{sec.formula.note}</p>}
+                    {sec.formula.note && (
+                      <p className="text-[11px] opacity-75">
+                        <EngText text={sec.formula.note} />
+                      </p>
+                    )}
                   </div>
                 )}
                 {sec.callout && (
@@ -491,7 +492,9 @@ export const SectionLessonView: React.FC<SectionLessonViewProps> = ({
                     }}
                   >
                     <Lightbulb className="w-4 h-4 shrink-0 mt-0.5" style={{ color: 'var(--accent)' }} />
-                    <span>{sec.callout}</span>
+                    <span>
+                      <EngText text={sec.callout} />
+                    </span>
                   </div>
                 )}
               </div>
@@ -502,7 +505,7 @@ export const SectionLessonView: React.FC<SectionLessonViewProps> = ({
         {lesson.referenceTable && (
           <div className="skewl-plaque p-3.5 space-y-2">
             <div className="text-xs font-mono-eng font-bold uppercase opacity-80">
-              {lesson.referenceTable.title}
+              <EngText text={lesson.referenceTable.title} />
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs border-collapse">
@@ -510,7 +513,7 @@ export const SectionLessonView: React.FC<SectionLessonViewProps> = ({
                   <tr className="border-b font-mono-eng text-[11px]" style={{ borderColor: 'var(--border-color)' }}>
                     {lesson.referenceTable.columns.map((col, idx) => (
                       <th key={idx} className="py-1.5 pr-3">
-                        {col}
+                        <EngText text={col} />
                       </th>
                     ))}
                   </tr>
@@ -524,7 +527,7 @@ export const SectionLessonView: React.FC<SectionLessonViewProps> = ({
                     >
                       {row.map((cell, cIdx) => (
                         <td key={cIdx} className="py-1.5 pr-3 font-mono-eng text-[11px]">
-                          {cell}
+                          <EngText text={cell} />
                         </td>
                       ))}
                     </tr>
@@ -548,9 +551,15 @@ export const SectionLessonView: React.FC<SectionLessonViewProps> = ({
                   className="p-2 rounded border skewl-surface space-y-1"
                   style={{ borderColor: 'var(--border-subtle)' }}
                 >
-                  <div className="text-[11px] font-bold">{f.label}</div>
+                  <div className="text-[11px] font-bold">
+                    <EngText text={f.label} />
+                  </div>
                   <MathTex tex={f.tex} block />
-                  {f.note && <div className="text-[11px] opacity-75">{f.note}</div>}
+                  {f.note && (
+                    <div className="text-[11px] opacity-75">
+                      <EngText text={f.note} />
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -564,7 +573,9 @@ export const SectionLessonView: React.FC<SectionLessonViewProps> = ({
               </div>
               <ol className="list-decimal list-inside space-y-1.5 text-xs leading-relaxed">
                 {lesson.methodSteps.map((s, idx) => (
-                  <li key={idx}>{s}</li>
+                  <li key={idx}>
+                    <EngText text={s} />
+                  </li>
                 ))}
               </ol>
             </div>
@@ -576,7 +587,9 @@ export const SectionLessonView: React.FC<SectionLessonViewProps> = ({
               </div>
               <ul className="list-disc list-inside space-y-1 text-xs leading-relaxed opacity-90">
                 {lesson.commonPitfalls.map((pit, idx) => (
-                  <li key={idx}>{pit}</li>
+                  <li key={idx}>
+                    <EngText text={pit} />
+                  </li>
                 ))}
               </ul>
             </div>
@@ -584,52 +597,47 @@ export const SectionLessonView: React.FC<SectionLessonViewProps> = ({
         </div>
       </section>
 
-      {/* SECTION 2: ANIMATED CIRCUIT SIMPLIFICATION / CONCEPT WALKTHROUGH */}
+      {/* SECTION 2: SELF-PACED STEP-BY-STEP WALKTHROUGH */}
       <section id="lesson-animation" className="skewl-card p-4 sm:p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2" style={{ borderColor: 'var(--border-subtle)' }}>
           <div>
             <div className="flex items-center gap-2">
               <Sparkles className="w-4 h-4" style={{ color: 'var(--accent-gold)' }} />
               <h3 className="text-base font-display-ghibli font-bold">
-                2. {walkthrough.title}
+                2. <EngText text={walkthrough.title} />
               </h3>
             </div>
-            <p className="text-xs opacity-75">{walkthrough.subtitle}</p>
+            <p className="text-xs opacity-75">
+              <EngText text={walkthrough.subtitle} />
+            </p>
           </div>
 
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => {
-                setAnimPlaying(false);
-                setAnimIdx(
-                  (i) => (i - 1 + walkthrough.frames.length) % walkthrough.frames.length,
-                );
-              }}
-              className="p-1.5 skewl-tactile-btn skewl-surface"
+              disabled={animIdx === 0}
+              onClick={() => setAnimIdx((i) => Math.max(0, i - 1))}
+              className="inline-flex items-center gap-1 px-2.5 py-1 skewl-tactile-btn skewl-surface text-xs font-bold disabled:opacity-40"
               title="Previous stage"
               aria-label="Previous stage"
             >
               <ChevronLeft className="w-3.5 h-3.5" />
+              <span>Prev</span>
             </button>
+            <span className="px-2.5 py-1 skewl-plaque text-[11px] font-mono-eng font-bold tabular-nums">
+              Step {animIdx + 1} of {walkthrough.frames.length}
+            </span>
             <button
               type="button"
-              onClick={() => setAnimPlaying((p) => !p)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 skewl-tactile-btn skewl-surface-soft text-xs font-bold"
-            >
-              {animPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-              <span>{animPlaying ? 'Pause' : 'Play'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setAnimPlaying(false);
-                setAnimIdx((i) => (i + 1) % walkthrough.frames.length);
-              }}
-              className="p-1.5 skewl-tactile-btn skewl-surface"
+              disabled={animIdx >= walkthrough.frames.length - 1}
+              onClick={() =>
+                setAnimIdx((i) => Math.min(walkthrough.frames.length - 1, i + 1))
+              }
+              className="inline-flex items-center gap-1 px-2.5 py-1 skewl-tactile-btn skewl-surface text-xs font-bold disabled:opacity-40"
               title="Next stage"
               aria-label="Next stage"
             >
+              <span>Next</span>
               <ChevronRight className="w-3.5 h-3.5" />
             </button>
           </div>
@@ -640,15 +648,12 @@ export const SectionLessonView: React.FC<SectionLessonViewProps> = ({
             <button
               key={fr.id}
               type="button"
-              onClick={() => {
-                setAnimPlaying(false);
-                setAnimIdx(idx);
-              }}
+              onClick={() => setAnimIdx(idx)}
               className={`px-2.5 py-1 skewl-tactile-btn text-xs font-bold ${
                 idx === animIdx ? 'skewl-accent-bg text-white' : 'skewl-surface-soft opacity-80'
               }`}
             >
-              {fr.stepLabel}
+              <EngText text={fr.stepLabel} />
             </button>
           ))}
         </div>
@@ -660,9 +665,11 @@ export const SectionLessonView: React.FC<SectionLessonViewProps> = ({
                 className="skewl-stamp-seal text-[10px] font-mono-eng font-bold"
                 style={{ borderColor: 'var(--accent-gold)', color: 'var(--accent-gold)' }}
               >
-                {safeAnimFrame.badge}
+                <EngText text={safeAnimFrame.badge} />
               </span>
-              <p className="text-xs sm:text-sm leading-relaxed">{safeAnimFrame.caption}</p>
+              <p className="text-xs sm:text-sm leading-relaxed">
+                <EngText text={safeAnimFrame.caption} />
+              </p>
               {safeAnimFrame.equationTex && (
                 <div className="p-2 rounded border skewl-surface" style={{ borderColor: 'var(--border-subtle)' }}>
                   <MathTex tex={safeAnimFrame.equationTex} block />
@@ -680,7 +687,7 @@ export const SectionLessonView: React.FC<SectionLessonViewProps> = ({
                 />
               ) : (
                 safeAnimFrame.visualKind && (
-                  <AnimatedConceptVisual
+                  <ConceptDiagramVisual
                     kind={safeAnimFrame.visualKind}
                     step={safeAnimFrame.visualStep ?? animIdx}
                   />
@@ -727,11 +734,15 @@ export const SectionLessonView: React.FC<SectionLessonViewProps> = ({
         </div>
 
         <div className="space-y-1">
-          <h4 className="text-sm font-display-ghibli font-bold">{activeExample.title}</h4>
-          <p className="text-xs sm:text-sm opacity-90">{activeExample.prompt}</p>
+          <h4 className="text-sm font-display-ghibli font-bold">
+            <EngText text={activeExample.title} />
+          </h4>
+          <p className="text-xs sm:text-sm opacity-90">
+            <EngText text={activeExample.prompt} />
+          </p>
           {activeExample.givenSummary && (
             <div className="skewl-plaque px-3 py-2 text-xs font-mono-eng">
-              {activeExample.givenSummary}
+              <EngText text={activeExample.givenSummary} />
             </div>
           )}
         </div>
@@ -752,7 +763,7 @@ export const SectionLessonView: React.FC<SectionLessonViewProps> = ({
                           : 'skewl-surface-soft'
                       }`}
                     >
-                      {st.label}
+                      <EngText text={st.label} />
                     </button>
                   ))}
                 </div>
@@ -822,7 +833,7 @@ export const SectionLessonView: React.FC<SectionLessonViewProps> = ({
             <ol className="list-decimal list-inside space-y-2 text-xs sm:text-sm leading-relaxed">
               {activeExample.solutionSteps.slice(0, revealedSteps).map((step, i) => (
                 <li key={i} className="p-2 rounded border skewl-surface" style={{ borderColor: 'var(--border-subtle)' }}>
-                  {step}
+                  <EngText text={step} />
                 </li>
               ))}
             </ol>
@@ -842,7 +853,7 @@ export const SectionLessonView: React.FC<SectionLessonViewProps> = ({
                         backgroundColor: 'rgba(92, 141, 98, 0.12)',
                       }}
                     >
-                      {ans}
+                      <EngText text={ans} />
                     </span>
                   ))}
                 </div>
@@ -859,7 +870,7 @@ export const SectionLessonView: React.FC<SectionLessonViewProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <CheckCircle2 className="w-4 h-4" style={{ color: 'var(--accent)' }} />
               <h3 className="text-base font-display-ghibli font-bold">
-                4. {guidedExercise.title}
+                4. <EngText text={guidedExercise.title} />
               </h3>
               <span
                 className="skewl-stamp-seal text-[10px] font-mono-eng font-bold"
@@ -868,7 +879,9 @@ export const SectionLessonView: React.FC<SectionLessonViewProps> = ({
                 ZERO PENALTY · NO HEARTS LOST
               </span>
             </div>
-            <p className="text-xs opacity-75">{guidedExercise.overview}</p>
+            <p className="text-xs opacity-75">
+              <EngText text={guidedExercise.overview} />
+            </p>
           </div>
 
           <button
@@ -913,7 +926,9 @@ export const SectionLessonView: React.FC<SectionLessonViewProps> = ({
                 }}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-xs sm:text-sm font-bold">{step.title}</div>
+                  <div className="text-xs sm:text-sm font-bold">
+                    <EngText text={step.title} />
+                  </div>
                   <button
                     type="button"
                     onClick={() =>
@@ -926,7 +941,9 @@ export const SectionLessonView: React.FC<SectionLessonViewProps> = ({
                   </button>
                 </div>
 
-                <p className="text-xs sm:text-sm opacity-90">{step.prompt}</p>
+                <p className="text-xs sm:text-sm opacity-90">
+                  <EngText text={step.prompt} />
+                </p>
 
                 {hintOpen && (
                   <div
@@ -937,7 +954,9 @@ export const SectionLessonView: React.FC<SectionLessonViewProps> = ({
                     }}
                   >
                     <Lightbulb className="w-3.5 h-3.5 shrink-0 mt-0.5" style={{ color: 'var(--accent-gold)' }} />
-                    <span>{step.hint}</span>
+                    <span>
+                      <EngText text={step.hint} />
+                    </span>
                   </div>
                 )}
 
@@ -965,7 +984,7 @@ export const SectionLessonView: React.FC<SectionLessonViewProps> = ({
                               selected ? 'skewl-accent-bg text-white border-transparent' : 'skewl-surface'
                             }`}
                           >
-                            {opt.label}
+                            <EngText text={opt.label} />
                           </button>
                         );
                       })}
@@ -1023,7 +1042,9 @@ export const SectionLessonView: React.FC<SectionLessonViewProps> = ({
                           ` (Expected ${formatCleanNumber(step.expected, 3)}${step.unit ? ` ${step.unit}` : ''})`}
                       </span>
                     </div>
-                    <p className="text-xs opacity-85">{step.explanation}</p>
+                    <p className="text-xs opacity-85">
+                      <EngText text={step.explanation} />
+                    </p>
                   </div>
                 )}
               </div>
