@@ -44,6 +44,7 @@ import {
 import { recognizeAndStraightenStroke } from '../../engine/shapeRecognizer';
 import {
   ALL_SCRATCH_STAMP_META,
+  buildScratchpadClipboardPayload,
   CIRCUIT_STAMP_META,
   TRACE_STAMP_META,
   isTraceStampKind,
@@ -59,17 +60,22 @@ import {
   exportPageToPng,
   exportScratchpadToJson,
   findComponentAtPoint,
+  findItemsInMarqueeRect,
   findNearestSnapPoint,
   getCircuitGroupBounds,
   GRID_SIZE,
   LIGHT_INKS,
   PAGE_HEIGHT,
   PAGE_WIDTH,
+  parseScratchpadClipboard,
+  pasteScratchpadClipboard,
   resizeCircuitGroup,
   resolveConnectedCircuitLabels,
   resolveLabelsAfterWireAdded,
   routeOrthogonalWire,
   saveScratchpadToLibrary,
+  SCRATCHPAD_CLIPBOARD_MIME,
+  serializeScratchpadClipboard,
   snapComponentPosition,
   snapToGrid,
   translateCircuitGroup,
@@ -80,6 +86,7 @@ import {
   type PaperTone,
   type PlacedComponent,
   type SavedScratchpad,
+  type ScratchpadClipboardPayload,
   type ScratchPadDock,
   type ScratchPagedStyle,
   type ScratchpadPreferences,
@@ -154,6 +161,26 @@ function getEmrButtonsState(
   };
 }
 
+let memoryScratchpadClipboard: {
+  payload: ScratchpadClipboardPayload;
+  wasCut: boolean;
+  sourcePageIdx: number;
+  pasteCount: number;
+} | null = null;
+
+function isEditableElement(el: EventTarget | null): boolean {
+  if (!(el instanceof Element)) return false;
+  const tag = el.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (el instanceof HTMLElement && el.isContentEditable) return true;
+  return Boolean(el.closest('[contenteditable="true"]'));
+}
+
+function hasActiveTextSelection(): boolean {
+  const sel = window.getSelection?.();
+  return Boolean(sel && !sel.isCollapsed && sel.toString().trim().length > 0);
+}
+
 function computePageLogicalDimensions(
   page: ScratchPageData,
   vw: number,
@@ -222,8 +249,21 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
   onSavedPad,
   onOpenLibrary,
 }) => {
+  const scratchpadRootRef = useRef<HTMLElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const pageElementsRef = useRef<Map<number, PageSurfaceElements>>(new Map());
+  const lastClipboardOpRef = useRef<{ op: 'copy' | 'cut' | 'paste'; time: number }>({
+    op: 'copy',
+    time: 0,
+  });
+
+  const focusScratchpadSurface = useCallback(() => {
+    const active = document.activeElement;
+    if (isEditableElement(active) && active instanceof HTMLElement) {
+      active.blur();
+    }
+    scratchpadRootRef.current?.focus({ preventScroll: true });
+  }, []);
 
   // Fast O(1) drawing & gesture refs (avoid per-pointermove React state renders)
   const activeStrokeRef = useRef<{ pageIdx: number; stroke: Stroke } | null>(null);
@@ -360,6 +400,13 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
   const [selectedCompId, setSelectedCompId] = useState<string | null>(null);
   const [selectedWireId, setSelectedWireId] = useState<string | null>(null);
   const [selectedGroup, setSelectedGroup] = useState<CircuitGroupSelection | null>(null);
+  const [marqueeDrag, setMarqueeDrag] = useState<{
+    pageIdx: number;
+    minX: number;
+    minY: number;
+    maxX: number;
+    maxY: number;
+  } | null>(null);
   const [justSaved, setJustSaved] = useState(false);
   const [statusToast, setStatusToast] = useState<string | null>(null);
   const [toolHud, setToolHud] = useState<{ seq: number; kind: HudKind; label: string } | null>(
@@ -819,6 +866,320 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
     setSelectedWireId(null);
     setSelectedGroup(null);
   }, [currentRedo, currentPage, pageIdx]);
+
+  const getSelectedIds = (): { compIds: string[]; wireIds: string[] } | null => {
+    if (selectedGroup && (selectedGroup.compIds.length > 0 || selectedGroup.wireIds.length > 0)) {
+      return { compIds: selectedGroup.compIds, wireIds: selectedGroup.wireIds };
+    }
+    if (selectedCompId && currentPage.components.some((c) => c.id === selectedCompId)) {
+      return { compIds: [selectedCompId], wireIds: [] };
+    }
+    if (selectedWireId && currentWires.some((w) => w.id === selectedWireId)) {
+      return { compIds: [], wireIds: [selectedWireId] };
+    }
+    return null;
+  };
+
+  const handleDeleteSelection = (): boolean => {
+    const sel = getSelectedIds();
+    if (!sel) return false;
+    pushPageSnapshot((pg) => deleteCircuitGroup(pg, sel.compIds, sel.wireIds));
+    const total = sel.compIds.length + sel.wireIds.length;
+    const label =
+      selectedGroup || total > 1
+        ? 'selection'
+        : sel.compIds.length === 1
+          ? 'component'
+          : 'wire';
+    setSelectedCompId(null);
+    setSelectedWireId(null);
+    setSelectedGroup(null);
+    showNotice(`Deleted ${label}`);
+    return true;
+  };
+
+  const handleCopySelection = (clipboardData?: DataTransfer | null): boolean => {
+    const sel = getSelectedIds();
+    if (!sel) return false;
+    const payload = buildScratchpadClipboardPayload(currentPage, sel.compIds, sel.wireIds);
+    if (!payload) return false;
+
+    memoryScratchpadClipboard = {
+      payload,
+      wasCut: false,
+      sourcePageIdx: pageIdx,
+      pasteCount: 0,
+    };
+
+    const serialized = serializeScratchpadClipboard(payload);
+    if (clipboardData) {
+      try {
+        clipboardData.setData(SCRATCHPAD_CLIPBOARD_MIME, serialized);
+        clipboardData.setData('text/plain', serialized);
+      } catch {
+        // ignore DataTransfer restrictions
+      }
+    } else {
+      navigator.clipboard?.writeText(serialized).catch(() => {});
+    }
+
+    const total = payload.components.length + payload.wires.length;
+    showNotice(
+      total === 1
+        ? `Copied ${payload.components.length === 1 ? 'component' : 'wire'}`
+        : `Copied ${total} items`,
+    );
+    return true;
+  };
+
+  const handleCutSelection = (clipboardData?: DataTransfer | null): boolean => {
+    const sel = getSelectedIds();
+    if (!sel) return false;
+    const payload = buildScratchpadClipboardPayload(currentPage, sel.compIds, sel.wireIds);
+    if (!payload) return false;
+
+    memoryScratchpadClipboard = {
+      payload,
+      wasCut: true,
+      sourcePageIdx: pageIdx,
+      pasteCount: 0,
+    };
+
+    const serialized = serializeScratchpadClipboard(payload);
+    if (clipboardData) {
+      try {
+        clipboardData.setData(SCRATCHPAD_CLIPBOARD_MIME, serialized);
+        clipboardData.setData('text/plain', serialized);
+      } catch {
+        // ignore DataTransfer restrictions
+      }
+    } else {
+      navigator.clipboard?.writeText(serialized).catch(() => {});
+    }
+
+    pushPageSnapshot((pg) => deleteCircuitGroup(pg, sel.compIds, sel.wireIds));
+    setSelectedCompId(null);
+    setSelectedWireId(null);
+    setSelectedGroup(null);
+
+    const total = payload.components.length + payload.wires.length;
+    showNotice(
+      total === 1
+        ? `Cut ${payload.components.length === 1 ? 'component' : 'wire'}`
+        : `Cut ${total} items`,
+    );
+    return true;
+  };
+
+  const handlePasteClipboard = (clipboardData?: DataTransfer | null): boolean => {
+    let payload: ScratchpadClipboardPayload | null = null;
+    let fromMemoryMatch = false;
+
+    const mimeRaw = clipboardData?.getData(SCRATCHPAD_CLIPBOARD_MIME);
+    if (mimeRaw) {
+      payload = parseScratchpadClipboard(mimeRaw);
+    }
+    if (!payload) {
+      const textRaw = clipboardData?.getData('text/plain');
+      if (textRaw) {
+        payload = parseScratchpadClipboard(textRaw);
+      }
+    }
+    if (payload && memoryScratchpadClipboard) {
+      if (
+        JSON.stringify(payload.components) ===
+          JSON.stringify(memoryScratchpadClipboard.payload.components) &&
+        JSON.stringify(payload.wires) === JSON.stringify(memoryScratchpadClipboard.payload.wires)
+      ) {
+        fromMemoryMatch = true;
+      }
+    }
+    if (!payload && memoryScratchpadClipboard) {
+      payload = memoryScratchpadClipboard.payload;
+      fromMemoryMatch = true;
+    }
+    if (!payload) return false;
+
+    let offset = GRID_SIZE * 2;
+    if (fromMemoryMatch && memoryScratchpadClipboard) {
+      memoryScratchpadClipboard.pasteCount += 1;
+      const step =
+        !memoryScratchpadClipboard.wasCut && memoryScratchpadClipboard.sourcePageIdx === pageIdx
+          ? memoryScratchpadClipboard.pasteCount
+          : memoryScratchpadClipboard.pasteCount - 1;
+      offset = (step % 6) * GRID_SIZE * 2;
+    }
+
+    const dim = pageDims[pageIdx] ?? { logicalW: PAGE_WIDTH, logicalH: PAGE_HEIGHT };
+    const pasted = pasteScratchpadClipboard(
+      currentPage,
+      payload,
+      offset,
+      offset,
+      dim.logicalW,
+      dim.logicalH,
+    );
+
+    pushPageSnapshot(() => pasted.nextPage);
+    setTool('select');
+    if (pasted.newCompIds.length === 1 && pasted.newWireIds.length === 0) {
+      setSelectedCompId(pasted.newCompIds[0]);
+      setSelectedWireId(null);
+      setSelectedGroup(null);
+    } else if (pasted.newCompIds.length === 0 && pasted.newWireIds.length === 1) {
+      setSelectedCompId(null);
+      setSelectedWireId(pasted.newWireIds[0]);
+      setSelectedGroup(null);
+    } else {
+      setSelectedCompId(null);
+      setSelectedWireId(null);
+      setSelectedGroup({
+        compIds: pasted.newCompIds,
+        wireIds: pasted.newWireIds,
+        bounds: getCircuitGroupBounds(pasted.newCompIds, pasted.newWireIds, pasted.nextPage),
+      });
+    }
+
+    const total = pasted.newCompIds.length + pasted.newWireIds.length;
+    showNotice(
+      total === 1
+        ? `Pasted ${pasted.newCompIds.length === 1 ? 'component' : 'wire'}`
+        : `Pasted ${total} items`,
+    );
+    return true;
+  };
+
+  const keyboardActionsRef = useRef({
+    isWorkbenchOnly: false,
+    hasSelection: () => false as boolean,
+    canUndo: () => false as boolean,
+    canRedo: () => false as boolean,
+    deleteSelection: () => false as boolean,
+    copySelection: (_cd?: DataTransfer | null) => false as boolean,
+    cutSelection: (_cd?: DataTransfer | null) => false as boolean,
+    pasteClipboard: (_cd?: DataTransfer | null) => false as boolean,
+    undo: () => {},
+    redo: () => {},
+  });
+
+  keyboardActionsRef.current = {
+    isWorkbenchOnly: courseMode === 'code-trace' && codeViewMode === 'workbench',
+    hasSelection: () => getSelectedIds() !== null,
+    canUndo: () => currentUndo.length > 0,
+    canRedo: () => currentRedo.length > 0,
+    deleteSelection: handleDeleteSelection,
+    copySelection: handleCopySelection,
+    cutSelection: handleCutSelection,
+    pasteClipboard: handlePasteClipboard,
+    undo: () => {
+      handleUndo();
+      showToolHud('undo', 'Undo');
+    },
+    redo: () => {
+      handleRedo();
+      showToolHud('redo', 'Redo');
+    },
+  };
+
+  useEffect(() => {
+    if (!open) return;
+
+    const isRecentClipboardOp = (op: 'copy' | 'cut' | 'paste') =>
+      lastClipboardOpRef.current.op === op && Date.now() - lastClipboardOpRef.current.time < 80;
+    const markClipboardOp = (op: 'copy' | 'cut' | 'paste') => {
+      lastClipboardOpRef.current = { op, time: Date.now() };
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const actions = keyboardActionsRef.current;
+      if (actions.isWorkbenchOnly) return;
+      if (isEditableElement(e.target) || isEditableElement(document.activeElement)) return;
+
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'Backspace' || e.key === 'Delete')) {
+        if (actions.hasSelection()) {
+          e.preventDefault();
+          actions.deleteSelection();
+        }
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        const key = e.key.toLowerCase();
+        if (key === 'c' && !e.shiftKey) {
+          if (!hasActiveTextSelection() && actions.hasSelection()) {
+            e.preventDefault();
+            markClipboardOp('copy');
+            actions.copySelection();
+          }
+        } else if (key === 'x' && !e.shiftKey) {
+          if (!hasActiveTextSelection() && actions.hasSelection()) {
+            e.preventDefault();
+            markClipboardOp('cut');
+            actions.cutSelection();
+          }
+        } else if (key === 'v' && !e.shiftKey) {
+          if (memoryScratchpadClipboard) {
+            e.preventDefault();
+            markClipboardOp('paste');
+            actions.pasteClipboard();
+          }
+        } else if (key === 'z' && !e.shiftKey) {
+          if (actions.canUndo()) {
+            e.preventDefault();
+            actions.undo();
+          }
+        } else if ((key === 'y' && !e.shiftKey) || (key === 'z' && e.shiftKey)) {
+          if (actions.canRedo()) {
+            e.preventDefault();
+            actions.redo();
+          }
+        }
+      }
+    };
+
+    const onCopy = (e: ClipboardEvent) => {
+      const actions = keyboardActionsRef.current;
+      if (actions.isWorkbenchOnly || isRecentClipboardOp('copy')) return;
+      if (isEditableElement(e.target) || isEditableElement(document.activeElement)) return;
+      if (hasActiveTextSelection()) return;
+      if (actions.copySelection(e.clipboardData)) {
+        markClipboardOp('copy');
+        e.preventDefault();
+      }
+    };
+
+    const onCut = (e: ClipboardEvent) => {
+      const actions = keyboardActionsRef.current;
+      if (actions.isWorkbenchOnly || isRecentClipboardOp('cut')) return;
+      if (isEditableElement(e.target) || isEditableElement(document.activeElement)) return;
+      if (hasActiveTextSelection()) return;
+      if (actions.cutSelection(e.clipboardData)) {
+        markClipboardOp('cut');
+        e.preventDefault();
+      }
+    };
+
+    const onPaste = (e: ClipboardEvent) => {
+      const actions = keyboardActionsRef.current;
+      if (actions.isWorkbenchOnly || isRecentClipboardOp('paste')) return;
+      if (isEditableElement(e.target) || isEditableElement(document.activeElement)) return;
+      if (actions.pasteClipboard(e.clipboardData)) {
+        markClipboardOp('paste');
+        e.preventDefault();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    document.addEventListener('copy', onCopy);
+    document.addEventListener('cut', onCut);
+    document.addEventListener('paste', onPaste);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('copy', onCopy);
+      document.removeEventListener('cut', onCut);
+      document.removeEventListener('paste', onPaste);
+    };
+  }, [open]);
 
   const executeEmrAction = useCallback(
     (action: StylusButtonAction, pressedNow: boolean, wasPressed: boolean) => {
@@ -1306,6 +1667,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
 
   const handleCanvasPointerDown = (pIdx: number, e: React.PointerEvent<HTMLCanvasElement>) => {
     setPageIdx(pIdx);
+    focusScratchpadSurface();
     if (e.pointerType === 'pen') setStylusDetected(true);
     if (e.pointerType === 'touch' && (activeTouchesRef.current.size >= 2 || stylusDetected || penOnly)) {
       return;
@@ -1453,7 +1815,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
     liveDrawnIdxRef.current = 0;
 
     if (els?.liveCanvas) {
-      const ctx = els.liveCanvas.getContext('2d', { desynchronized: true });
+      const ctx = els.liveCanvas.getContext('2d');
       if (ctx) {
         const maxDim = Math.max(dim.logicalW, dim.logicalH, 1);
         const dpr = Math.min(window.devicePixelRatio || 1, 2.5, 4096 / maxDim);
@@ -1586,7 +1948,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
         const curEls = pageElementsRef.current.get(cur.pageIdx);
         const live = curEls?.liveCanvas;
         if (!live) return;
-        const ctx = live.getContext('2d', { desynchronized: true });
+        const ctx = live.getContext('2d');
         if (!ctx) return;
         const dim = activeLogicalDimRef.current;
         const maxDim = Math.max(dim.w, dim.h, 1);
@@ -2052,6 +2414,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     e.stopPropagation();
     e.preventDefault();
+    focusScratchpadSurface();
     setPageIdx(pIdx);
 
     const targetEl = e.currentTarget;
@@ -2131,6 +2494,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     e.stopPropagation();
     e.preventDefault();
+    focusScratchpadSurface();
     setPageIdx(pIdx);
 
     const targetEl = e.currentTarget;
@@ -2231,6 +2595,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     e.stopPropagation();
     e.preventDefault();
+    focusScratchpadSurface();
     setPageIdx(pIdx);
 
     const hardwareErasing = syncEmrButtonTransition(e, true) || emrHoldActiveRef.current;
@@ -2785,8 +3150,10 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
       )}
 
       <section
+        ref={scratchpadRootRef}
+        tabIndex={-1}
         style={{ ...dockedStyle, borderColor: 'var(--border-color)' }}
-        className={`relative shrink-0 flex flex-col skewl-surface overflow-hidden ${
+        className={`relative shrink-0 flex flex-col skewl-surface overflow-hidden focus:outline-none ${
           dockMode === 'float'
             ? 'rounded-[14px] border-[2px]'
             : dockMode === 'right'
@@ -3633,6 +4000,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
                       selectedCompId={isCur ? selectedCompId : null}
                       selectedWireId={isCur ? selectedWireId : null}
                       selectedGroup={isCur ? selectedGroup : null}
+                      marqueeRect={marqueeDrag && marqueeDrag.pageIdx === idx ? marqueeDrag : null}
                       eraserDiameter={eraserDiameter}
                       emrActive={emrActive}
                       registerPageElements={registerPageElements}
@@ -3643,15 +4011,136 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
                       onCanvasPointerLeave={(pi) => positionEraserCursor(pi, 0, 0, false)}
                       onSvgBackgroundPointerDown={(pi, ev) => {
                         setPageIdx(pi);
-                        if (tool === 'select' && ev.target === ev.currentTarget) {
+                        focusScratchpadSurface();
+                        if (tool !== 'select' || ev.target !== ev.currentTarget) return;
+                        if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+                        if (ev.pointerType === 'touch' && (stylusDetected || penOnly)) return;
+
+                        const els = pageElementsRef.current.get(pi);
+                        const rect =
+                          els?.committedCanvas?.getBoundingClientRect() ??
+                          els?.stageEl?.getBoundingClientRect();
+                        if (!rect) {
                           setSelectedCompId(null);
                           setSelectedWireId(null);
                           setSelectedGroup(null);
                           checkDoubleTapBlankToPen(pi, ev.clientX, ev.clientY);
+                          return;
                         }
+
+                        const z = zoomRef.current;
+                        const startClientX = ev.clientX;
+                        const startClientY = ev.clientY;
+                        const startCanvasX = (ev.clientX - rect.left) / z;
+                        const startCanvasY = (ev.clientY - rect.top) / z;
+                        const targetEl = ev.currentTarget;
+                        const pointerId = ev.pointerId;
+                        let isDraggingMarquee = false;
+                        let curBounds = {
+                          minX: startCanvasX,
+                          minY: startCanvasY,
+                          maxX: startCanvasX,
+                          maxY: startCanvasY,
+                        };
+
+                        try {
+                          targetEl.setPointerCapture(pointerId);
+                        } catch {
+                          // ignore
+                        }
+
+                        const onMove = (moveEv: PointerEvent) => {
+                          if (moveEv.pointerId !== pointerId) return;
+                          const dist = Math.hypot(
+                            moveEv.clientX - startClientX,
+                            moveEv.clientY - startClientY,
+                          );
+                          if (!isDraggingMarquee && dist <= 6) return;
+                          isDraggingMarquee = true;
+                          const curRect =
+                            els?.committedCanvas?.getBoundingClientRect() ??
+                            els?.stageEl?.getBoundingClientRect() ??
+                            rect;
+                          const curZ = zoomRef.current;
+                          const cx = (moveEv.clientX - curRect.left) / curZ;
+                          const cy = (moveEv.clientY - curRect.top) / curZ;
+                          curBounds = {
+                            minX: Math.min(startCanvasX, cx),
+                            minY: Math.min(startCanvasY, cy),
+                            maxX: Math.max(startCanvasX, cx),
+                            maxY: Math.max(startCanvasY, cy),
+                          };
+                          setMarqueeDrag({ pageIdx: pi, ...curBounds });
+                        };
+
+                        const cleanup = () => {
+                          window.removeEventListener('pointermove', onMove);
+                          window.removeEventListener('pointerup', onUp);
+                          window.removeEventListener('pointercancel', onCancel);
+                          try {
+                            if (targetEl.hasPointerCapture(pointerId)) {
+                              targetEl.releasePointerCapture(pointerId);
+                            }
+                          } catch {
+                            // ignore
+                          }
+                          if (dragCleanupRef.current === cleanup) dragCleanupRef.current = null;
+                          setMarqueeDrag(null);
+                        };
+
+                        const onUp = (upEv: PointerEvent) => {
+                          if (upEv.pointerId !== pointerId) return;
+                          const didDrag = isDraggingMarquee;
+                          const finalBounds = curBounds;
+                          cleanup();
+
+                          if (!didDrag) {
+                            setSelectedCompId(null);
+                            setSelectedWireId(null);
+                            setSelectedGroup(null);
+                            checkDoubleTapBlankToPen(pi, upEv.clientX, upEv.clientY);
+                            return;
+                          }
+
+                          const pgSnap = pages[pi] ?? currentPage;
+                          const { compIds, wireIds } = findItemsInMarqueeRect(pgSnap, finalBounds);
+                          if (compIds.length === 1 && wireIds.length === 0) {
+                            setSelectedCompId(compIds[0]);
+                            setSelectedWireId(null);
+                            setSelectedGroup(null);
+                          } else if (compIds.length === 0 && wireIds.length === 1) {
+                            setSelectedCompId(null);
+                            setSelectedWireId(wireIds[0]);
+                            setSelectedGroup(null);
+                          } else if (compIds.length > 0 || wireIds.length > 0) {
+                            setSelectedCompId(null);
+                            setSelectedWireId(null);
+                            setSelectedGroup({
+                              compIds,
+                              wireIds,
+                              bounds: getCircuitGroupBounds(compIds, wireIds, pgSnap),
+                            });
+                          } else {
+                            setSelectedCompId(null);
+                            setSelectedWireId(null);
+                            setSelectedGroup(null);
+                          }
+                        };
+
+                        const onCancel = (cancelEv: PointerEvent) => {
+                          if (cancelEv.pointerId !== pointerId) return;
+                          cleanup();
+                        };
+
+                        dragCleanupRef.current?.();
+                        dragCleanupRef.current = cleanup;
+                        window.addEventListener('pointermove', onMove);
+                        window.addEventListener('pointerup', onUp);
+                        window.addEventListener('pointercancel', onCancel);
                       }}
                       onWirePointerDown={(pi, wireId, ev) => {
                         setPageIdx(pi);
+                        focusScratchpadSurface();
                         if (selectedGroup && selectedGroup.wireIds.includes(wireId)) {
                           handleStartGroupMove(pi, selectedGroup, ev);
                         } else {
@@ -3740,6 +4229,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
                       });
                     }}
                     className="inline-flex items-center gap-1 px-2 py-0.5 skewl-tactile-btn skewl-surface font-bold"
+                    title="Copy selection (Ctrl+C)"
                   >
                     <Copy className="w-3 h-3" style={{ color: 'var(--accent)' }} />
                     <span>Copy Circuit</span>
@@ -3754,6 +4244,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
                     }}
                     className="inline-flex items-center gap-1 px-2 py-0.5 skewl-tactile-btn skewl-surface font-bold"
                     style={{ color: 'var(--accent-terracotta)' }}
+                    title="Delete selection (Del / Backspace)"
                   >
                     <Trash2 className="w-3 h-3" />
                     <span>Delete</span>
@@ -3815,7 +4306,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
                     }}
                     className="p-1 skewl-tactile-btn skewl-surface font-bold shrink-0"
                     style={{ color: 'var(--accent-terracotta)' }}
-                    title="Delete component"
+                    title="Delete component (Del / Backspace)"
                     aria-label="Delete component"
                   >
                     <Trash2 className="w-3 h-3" />
@@ -3838,6 +4329,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
                       }}
                       className="inline-flex items-center gap-1 px-2 py-0.5 skewl-tactile-btn skewl-surface font-bold"
                       style={{ color: 'var(--accent-terracotta)' }}
+                      title="Delete wire (Del / Backspace)"
                     >
                       <Trash2 className="w-3 h-3" />
                       <span>Delete</span>

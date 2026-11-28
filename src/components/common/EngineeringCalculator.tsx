@@ -81,6 +81,24 @@ function setNativeInputValue(input: HTMLInputElement, value: string): void {
   input.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
+function isEligibleAnswerInput(el: Element | null): el is HTMLInputElement {
+  if (!(el instanceof HTMLInputElement)) return false;
+  if (el.disabled || el.readOnly) return false;
+  if (!el.closest('main')) return false;
+  return el.type === 'number' || el.inputMode === 'decimal' || el.inputMode === 'numeric';
+}
+
+function resolveTapFillInput(target: EventTarget | null): HTMLInputElement | null {
+  if (!(target instanceof Element)) return null;
+  if (isEligibleAnswerInput(target)) return target;
+  if (target.closest('button, a, select, textarea')) return null;
+  const label = target.closest('label');
+  if (label && isEligibleAnswerInput(label.control)) {
+    return label.control;
+  }
+  return null;
+}
+
 export const EngineeringCalculator: React.FC<EngineeringCalculatorProps> = ({
   open,
   onClose,
@@ -148,9 +166,18 @@ export const EngineeringCalculator: React.FC<EngineeringCalculatorProps> = ({
 
   const calcBoxRef = useRef<HTMLDivElement | null>(null);
   const exprInputRef = useRef<HTMLInputElement | null>(null);
+  const exprCursorRef = useRef<number | null>(null);
   const calcFocusedRef = useRef(true);
   const tapToFillRef = useRef(tapToFillEnabled);
   const activeScalarRef = useRef<number | null>(activeScalar);
+  const pendingTouchFillRef = useRef<{
+    input: HTMLInputElement;
+    pointerId: number;
+    x: number;
+    y: number;
+    moved: boolean;
+  } | null>(null);
+  const lastFilledAtRef = useRef<{ input: HTMLInputElement; time: number } | null>(null);
   const dragCleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => () => dragCleanupRef.current?.(), []);
@@ -158,12 +185,8 @@ export const EngineeringCalculator: React.FC<EngineeringCalculatorProps> = ({
   useEffect(() => {
     calcFocusedRef.current = calcFocused;
   }, [calcFocused]);
-  useEffect(() => {
-    tapToFillRef.current = tapToFillEnabled;
-  }, [tapToFillEnabled]);
-  useEffect(() => {
-    activeScalarRef.current = activeScalar;
-  }, [activeScalar]);
+  tapToFillRef.current = tapToFillEnabled;
+  activeScalarRef.current = activeScalar;
 
   useEffect(() => {
     if (open) {
@@ -185,35 +208,27 @@ export const EngineeringCalculator: React.FC<EngineeringCalculatorProps> = ({
     }
   }, [angleMode, complexMode, memory]);
 
-  // Global Tap-to-Fill listener while calculator is open
+  // Global Tap-to-Fill listener while calculator is open (suppresses mobile soft keyboard on tap-paste)
   useEffect(() => {
     if (!open) return;
 
-    const handlePointerDownCapture = (e: PointerEvent) => {
-      const target = e.target as Node | null;
-      if (calcBoxRef.current && target && calcBoxRef.current.contains(target)) {
-        calcFocusedRef.current = true;
-        setCalcFocused(true);
-      }
+    const canTapFillNow = () => {
+      const val = activeScalarRef.current;
+      return tapToFillRef.current && calcFocusedRef.current && val !== null && Number.isFinite(val);
     };
 
-    const handleFocusInCapture = (e: FocusEvent) => {
-      const target = e.target;
-      if (!(target instanceof HTMLInputElement)) return;
-
-      if (calcBoxRef.current?.contains(target)) {
-        calcFocusedRef.current = true;
-        setCalcFocused(true);
-        return;
-      }
-
-      if (!tapToFillRef.current || !calcFocusedRef.current) return;
+    const fillInput = (target: HTMLInputElement, opts: { preventKeyboard: boolean }) => {
       const val = activeScalarRef.current;
       if (val === null || !Number.isFinite(val)) return;
-      if (target.type !== 'number' || target.disabled || target.readOnly) return;
-      if (!target.closest('main')) return;
-
       const formatted = formatCalcNumber(val);
+
+      if (opts.preventKeyboard) {
+        const active = document.activeElement;
+        if (active instanceof HTMLElement && active !== document.body) {
+          active.blur();
+        }
+      }
+
       setNativeInputValue(target, formatted);
 
       const prevOutline = target.style.outline;
@@ -227,12 +242,143 @@ export const EngineeringCalculator: React.FC<EngineeringCalculatorProps> = ({
       setCalcFocused(false);
       setFillToast(`Filled ${formatted}`);
       setTimeout(() => setFillToast(null), 1800);
+
+      if (opts.preventKeyboard) {
+        lastFilledAtRef.current = { input: target, time: performance.now() };
+      }
+    };
+
+    const handlePointerDownCapture = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (calcBoxRef.current && target && calcBoxRef.current.contains(target)) {
+        calcFocusedRef.current = true;
+        setCalcFocused(true);
+        pendingTouchFillRef.current = null;
+        lastFilledAtRef.current = null;
+        return;
+      }
+
+      const input = resolveTapFillInput(e.target);
+      if (!input || !canTapFillNow()) {
+        pendingTouchFillRef.current = null;
+        lastFilledAtRef.current = null;
+        return;
+      }
+
+      if (e.pointerType === 'touch') {
+        // Defer fill until touchend so touch-scrolling never accidentally pastes or opens the keyboard
+        pendingTouchFillRef.current = {
+          input,
+          pointerId: e.pointerId,
+          x: e.clientX,
+          y: e.clientY,
+          moved: false,
+        };
+        return;
+      }
+
+      pendingTouchFillRef.current = null;
+      e.preventDefault();
+      fillInput(input, { preventKeyboard: true });
+    };
+
+    const handlePointerMoveCapture = (e: PointerEvent) => {
+      const pending = pendingTouchFillRef.current;
+      if (!pending || e.pointerId !== pending.pointerId) return;
+      if (Math.hypot(e.clientX - pending.x, e.clientY - pending.y) > 12) {
+        pending.moved = true;
+      }
+    };
+
+    const handlePointerCancelCapture = (e: PointerEvent) => {
+      const pending = pendingTouchFillRef.current;
+      if (pending && e.pointerId === pending.pointerId) {
+        pendingTouchFillRef.current = null;
+      }
+    };
+
+    const handleTouchEndCapture = (e: TouchEvent) => {
+      const pending = pendingTouchFillRef.current;
+      if (!pending) return;
+      pendingTouchFillRef.current = null;
+      if (pending.moved) return;
+
+      const touch = e.changedTouches?.[0];
+      if (touch && Math.hypot(touch.clientX - pending.x, touch.clientY - pending.y) > 12) {
+        return;
+      }
+      if (!canTapFillNow()) return;
+
+      // Cancel synthetic mousedown/click/focus so Android/iOS virtual keyboard never pops up
+      e.preventDefault();
+      fillInput(pending.input, { preventKeyboard: true });
+    };
+
+    const handleMouseDownCapture = (e: MouseEvent) => {
+      const input = resolveTapFillInput(e.target);
+      if (!input) return;
+
+      if (lastFilledAtRef.current?.input === input && performance.now() - lastFilledAtRef.current.time < 500) {
+        e.preventDefault();
+        return;
+      }
+
+      const pending = pendingTouchFillRef.current;
+      if (pending && !pending.moved && pending.input === input && canTapFillNow()) {
+        pendingTouchFillRef.current = null;
+        e.preventDefault();
+        fillInput(input, { preventKeyboard: true });
+      }
+    };
+
+    const handleClickCapture = (e: MouseEvent) => {
+      const input = resolveTapFillInput(e.target);
+      if (
+        input &&
+        lastFilledAtRef.current?.input === input &&
+        performance.now() - lastFilledAtRef.current.time < 500
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+
+    const handleFocusInCapture = (e: FocusEvent) => {
+      const target = e.target;
+      if (!(target instanceof HTMLInputElement)) return;
+
+      if (calcBoxRef.current?.contains(target)) {
+        calcFocusedRef.current = true;
+        setCalcFocused(true);
+        return;
+      }
+
+      if (
+        lastFilledAtRef.current?.input === target &&
+        performance.now() - lastFilledAtRef.current.time < 500
+      ) {
+        target.blur();
+        return;
+      }
+
+      if (!canTapFillNow() || !isEligibleAnswerInput(target)) return;
+      fillInput(target, { preventKeyboard: false });
     };
 
     document.addEventListener('pointerdown', handlePointerDownCapture, true);
+    document.addEventListener('pointermove', handlePointerMoveCapture, true);
+    document.addEventListener('pointercancel', handlePointerCancelCapture, true);
+    document.addEventListener('touchend', handleTouchEndCapture, { capture: true, passive: false });
+    document.addEventListener('mousedown', handleMouseDownCapture, true);
+    document.addEventListener('click', handleClickCapture, true);
     document.addEventListener('focusin', handleFocusInCapture, true);
     return () => {
       document.removeEventListener('pointerdown', handlePointerDownCapture, true);
+      document.removeEventListener('pointermove', handlePointerMoveCapture, true);
+      document.removeEventListener('pointercancel', handlePointerCancelCapture, true);
+      document.removeEventListener('touchend', handleTouchEndCapture, true);
+      document.removeEventListener('mousedown', handleMouseDownCapture, true);
+      document.removeEventListener('click', handleClickCapture, true);
       document.removeEventListener('focusin', handleFocusInCapture, true);
     };
   }, [open]);
@@ -294,18 +440,24 @@ export const EngineeringCalculator: React.FC<EngineeringCalculatorProps> = ({
 
   const insertExprToken = (token: string, cursorOffsetBack = 0) => {
     const input = exprInputRef.current;
+    const isInputFocused = Boolean(input && document.activeElement === input);
     if (!input) {
       setExpr((prev) => prev + token);
       return;
     }
-    const start = input.selectionStart ?? expr.length;
-    const end = input.selectionEnd ?? expr.length;
+    const start = isInputFocused ? input.selectionStart ?? expr.length : exprCursorRef.current ?? expr.length;
+    const end = isInputFocused ? input.selectionEnd ?? start : start;
     const next = expr.slice(0, start) + token + expr.slice(end);
+    const nextPos = Math.max(0, start + token.length - cursorOffsetBack);
+    exprCursorRef.current = nextPos;
     setExpr(next);
-    requestAnimationFrame(() => {
-      const nextPos = Math.max(0, start + token.length - cursorOffsetBack);
-      input.setSelectionRange(nextPos, nextPos);
-    });
+    if (isInputFocused) {
+      requestAnimationFrame(() => {
+        if (document.activeElement === input) {
+          input.setSelectionRange(nextPos, nextPos);
+        }
+      });
+    }
   };
 
   const handleEvaluate = () => {
@@ -534,7 +686,19 @@ export const EngineeringCalculator: React.FC<EngineeringCalculatorProps> = ({
                 ref={exprInputRef}
                 type="text"
                 value={expr}
-                onChange={(e) => setExpr(e.target.value)}
+                onChange={(e) => {
+                  setExpr(e.target.value);
+                  exprCursorRef.current = e.target.selectionStart;
+                }}
+                onSelect={(e) => {
+                  exprCursorRef.current = e.currentTarget.selectionStart;
+                }}
+                onClick={(e) => {
+                  exprCursorRef.current = e.currentTarget.selectionStart;
+                }}
+                onKeyUp={(e) => {
+                  exprCursorRef.current = e.currentTarget.selectionStart;
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault();
@@ -730,23 +894,43 @@ export const EngineeringCalculator: React.FC<EngineeringCalculatorProps> = ({
                     '⌫',
                     () => {
                       const input = exprInputRef.current;
+                      const isInputFocused = Boolean(input && document.activeElement === input);
                       if (!input) {
                         setExpr((s) => s.slice(0, -1));
                         return;
                       }
-                      const start = input.selectionStart ?? expr.length;
-                      const end = input.selectionEnd ?? expr.length;
+                      const start = isInputFocused
+                        ? input.selectionStart ?? expr.length
+                        : exprCursorRef.current ?? expr.length;
+                      const end = isInputFocused ? input.selectionEnd ?? start : start;
                       if (start !== end) {
+                        exprCursorRef.current = start;
                         setExpr(expr.slice(0, start) + expr.slice(end));
+                        if (isInputFocused) {
+                          requestAnimationFrame(() => {
+                            if (document.activeElement === input) {
+                              input.setSelectionRange(start, start);
+                            }
+                          });
+                        }
                       } else if (start > 0) {
-                        setExpr(expr.slice(0, start - 1) + expr.slice(start));
-                        requestAnimationFrame(() => input.setSelectionRange(start - 1, start - 1));
+                        const nextPos = start - 1;
+                        exprCursorRef.current = nextPos;
+                        setExpr(expr.slice(0, nextPos) + expr.slice(start));
+                        if (isInputFocused) {
+                          requestAnimationFrame(() => {
+                            if (document.activeElement === input) {
+                              input.setSelectionRange(nextPos, nextPos);
+                            }
+                          });
+                        }
                       }
                     },
                   ],
                   [
                     'AC',
                     () => {
+                      exprCursorRef.current = null;
                       setExpr('');
                       setLastResult(null);
                     },
@@ -808,6 +992,7 @@ export const EngineeringCalculator: React.FC<EngineeringCalculatorProps> = ({
                       key={i}
                       type="button"
                       onClick={() => {
+                        exprCursorRef.current = null;
                         setExpr(item.expr);
                         setLastResult(item.res);
                         if (item.res.ok) {

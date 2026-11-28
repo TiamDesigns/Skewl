@@ -384,6 +384,7 @@ export interface ScratchPageSurfaceProps {
   selectedCompId: string | null;
   selectedWireId: string | null;
   selectedGroup: CircuitGroupSelection | null;
+  marqueeRect?: { minX: number; minY: number; maxX: number; maxY: number } | null;
   eraserDiameter: number;
   emrActive: boolean;
   registerPageElements: (pageIdx: number, els: PageSurfaceElements | null) => void;
@@ -439,6 +440,7 @@ export const ScratchPageSurface = memo<ScratchPageSurfaceProps>(
     selectedCompId,
     selectedWireId,
     selectedGroup,
+    marqueeRect = null,
     eraserDiameter,
     emrActive,
     registerPageElements,
@@ -504,9 +506,16 @@ export const ScratchPageSurface = memo<ScratchPageSurfaceProps>(
         canvas.width = targetW;
         canvas.height = targetH;
       }
-      if (liveCanvas && (liveCanvas.width !== targetW || liveCanvas.height !== targetH)) {
-        liveCanvas.width = targetW;
-        liveCanvas.height = targetH;
+      if (liveCanvas) {
+        if (liveCanvas.width !== targetW || liveCanvas.height !== targetH) {
+          liveCanvas.width = targetW;
+          liveCanvas.height = targetH;
+        }
+        const liveCtx = liveCanvas.getContext('2d');
+        if (liveCtx) {
+          liveCtx.setTransform(1, 0, 0, 1, 0, 0);
+          liveCtx.clearRect(0, 0, liveCanvas.width, liveCanvas.height);
+        }
       }
 
       const ctx = canvas.getContext('2d');
@@ -628,7 +637,13 @@ export const ScratchPageSurface = memo<ScratchPageSurfaceProps>(
               onPointerUp={(e) => onCanvasPointerUp(pageIndex, e)}
               onPointerCancel={(e) => onCanvasPointerUp(pageIndex, e)}
               onPointerLeave={() => onCanvasPointerLeave(pageIndex)}
-              style={{ touchAction: 'none', width: '100%', height: '100%', display: 'block' }}
+              style={{
+                touchAction: 'none',
+                width: '100%',
+                height: '100%',
+                display: 'block',
+                backgroundColor: 'transparent',
+              }}
               className={
                 showErasingCursor
                   ? 'cursor-none'
@@ -642,7 +657,7 @@ export const ScratchPageSurface = memo<ScratchPageSurfaceProps>(
             <canvas
               ref={liveCanvasRef}
               className="pointer-events-none absolute inset-0 w-full h-full block"
-              style={{ touchAction: 'none' }}
+              style={{ touchAction: 'none', backgroundColor: 'transparent' }}
             />
 
             {/* Layer 3: Placed Grid-Snapped Wires & Circuit Components SVG */}
@@ -900,6 +915,22 @@ export const ScratchPageSurface = memo<ScratchPageSurfaceProps>(
                     />
                   ))}
                 </g>
+              )}
+
+              {/* Marquee Box Selection Overlay */}
+              {isActivePage && marqueeRect && (
+                <rect
+                  x={marqueeRect.minX}
+                  y={marqueeRect.minY}
+                  width={Math.max(1, marqueeRect.maxX - marqueeRect.minX)}
+                  height={Math.max(1, marqueeRect.maxY - marqueeRect.minY)}
+                  rx={4}
+                  fill="rgba(212, 163, 89, 0.12)"
+                  stroke="#D4A359"
+                  strokeWidth={1.5}
+                  strokeDasharray="5 3"
+                  className="pointer-events-none"
+                />
               )}
 
               {/* Live Snapped Drop Preview while dragging from palette */}

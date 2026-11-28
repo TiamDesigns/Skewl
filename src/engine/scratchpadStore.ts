@@ -2322,6 +2322,309 @@ export function deleteCircuitGroup(
   };
 }
 
+/* ---------- Clipboard Serialization, Paste & Marquee Selection ---------- */
+
+export const SCRATCHPAD_CLIPBOARD_MIME = 'application/x-skewl-scratchpad';
+export const SCRATCHPAD_CLIPBOARD_PREFIX = 'SKEWL_SCRATCHPAD_CLIPBOARD_V1:';
+
+export interface ScratchpadClipboardPayload {
+  version: 1;
+  components: PlacedComponent[];
+  wires: ScratchWire[];
+  bounds: GroupBounds;
+}
+
+const VALID_STAMP_KINDS = new Set<string>(ALL_SCRATCH_STAMP_META.map((m) => m.kind));
+let clipboardIdSeq = 1;
+
+export function buildScratchpadClipboardPayload(
+  page: ScratchPageData,
+  compIds: string[],
+  wireIds: string[],
+): ScratchpadClipboardPayload | null {
+  const compSet = new Set(compIds);
+  const wireSet = new Set(wireIds);
+
+  const components = page.components
+    .filter((c) => compSet.has(c.id))
+    .map((c) => ({ ...c }));
+  const wires = (page.wires ?? [])
+    .filter((w) => wireSet.has(w.id))
+    .map((w) => ({
+      ...w,
+      points: w.points.map((pt) => ({ x: pt.x, y: pt.y })),
+    }));
+
+  if (components.length === 0 && wires.length === 0) {
+    return null;
+  }
+
+  const foundPage: ScratchPageData = { strokes: [], components, wires };
+  const bounds = getCircuitGroupBounds(
+    components.map((c) => c.id),
+    wires.map((w) => w.id),
+    foundPage,
+  );
+
+  return {
+    version: 1,
+    components,
+    wires,
+    bounds,
+  };
+}
+
+export function serializeScratchpadClipboard(payload: ScratchpadClipboardPayload): string {
+  return `${SCRATCHPAD_CLIPBOARD_PREFIX}${JSON.stringify(payload)}`;
+}
+
+export function parseScratchpadClipboard(raw: string): ScratchpadClipboardPayload | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  const hasPrefix = trimmed.startsWith(SCRATCHPAD_CLIPBOARD_PREFIX);
+  const jsonText = hasPrefix ? trimmed.slice(SCRATCHPAD_CLIPBOARD_PREFIX.length).trim() : trimmed;
+  if (!jsonText.startsWith('{')) return null;
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch {
+    return null;
+  }
+
+  if (!parsed || typeof parsed !== 'object') return null;
+  const obj = parsed as Record<string, unknown>;
+  if (obj.version !== 1 || !Array.isArray(obj.components) || !Array.isArray(obj.wires)) {
+    return null;
+  }
+
+  const components: PlacedComponent[] = [];
+  for (let i = 0; i < obj.components.length; i++) {
+    const rawComp = obj.components[i];
+    if (!rawComp || typeof rawComp !== 'object') continue;
+    const c = rawComp as Record<string, unknown>;
+    if (typeof c.kind !== 'string' || !VALID_STAMP_KINDS.has(c.kind)) continue;
+    if (typeof c.x !== 'number' || !Number.isFinite(c.x)) continue;
+    if (typeof c.y !== 'number' || !Number.isFinite(c.y)) continue;
+    if (c.rotation !== 0 && c.rotation !== 90 && c.rotation !== 180 && c.rotation !== 270) {
+      continue;
+    }
+    if (typeof c.label !== 'string') continue;
+
+    components.push({
+      id: typeof c.id === 'string' && c.id ? c.id : `clip-c-${i + 1}`,
+      kind: c.kind as ScratchStampKind,
+      x: c.x,
+      y: c.y,
+      rotation: c.rotation,
+      label: c.label,
+      ...(typeof c.labelLocked === 'boolean' ? { labelLocked: c.labelLocked } : {}),
+    });
+  }
+
+  const wires: ScratchWire[] = [];
+  for (let i = 0; i < obj.wires.length; i++) {
+    const rawWire = obj.wires[i];
+    if (!rawWire || typeof rawWire !== 'object') continue;
+    const w = rawWire as Record<string, unknown>;
+    if (!Array.isArray(w.points)) continue;
+    const pts: WirePoint[] = [];
+    let pointsValid = true;
+    for (const rawPt of w.points) {
+      if (!rawPt || typeof rawPt !== 'object') {
+        pointsValid = false;
+        break;
+      }
+      const p = rawPt as Record<string, unknown>;
+      if (
+        typeof p.x !== 'number' ||
+        !Number.isFinite(p.x) ||
+        typeof p.y !== 'number' ||
+        !Number.isFinite(p.y)
+      ) {
+        pointsValid = false;
+        break;
+      }
+      pts.push({ x: p.x, y: p.y });
+    }
+    if (!pointsValid || pts.length < 2) continue;
+
+    wires.push({
+      id: typeof w.id === 'string' && w.id ? w.id : `clip-w-${i + 1}`,
+      points: pts,
+      ...(typeof w.inkId === 'string' ? { inkId: w.inkId } : {}),
+      ...(typeof w.color === 'string' ? { color: w.color } : {}),
+    });
+  }
+
+  if (components.length === 0 && wires.length === 0) {
+    return null;
+  }
+
+  const bounds = getCircuitGroupBounds(
+    components.map((c) => c.id),
+    wires.map((w) => w.id),
+    { strokes: [], components, wires },
+  );
+
+  return {
+    version: 1,
+    components,
+    wires,
+    bounds,
+  };
+}
+
+function clampUniformAxisOffset(
+  desiredOffset: number,
+  boundsMin: number,
+  boundsMax: number,
+  maxDim?: number,
+): number {
+  let offset = desiredOffset;
+  if (maxDim !== undefined && Number.isFinite(maxDim) && maxDim > GRID_SIZE * 2) {
+    const minOffset = GRID_SIZE - boundsMin;
+    const maxOffset = maxDim - GRID_SIZE - boundsMax;
+    if (minOffset <= maxOffset) {
+      offset = Math.max(minOffset, Math.min(maxOffset, offset));
+      if (desiredOffset % GRID_SIZE === 0) {
+        const snapped = snapToGrid(offset);
+        if (snapped >= minOffset && snapped <= maxOffset) {
+          offset = snapped;
+        }
+      }
+    } else {
+      offset = minOffset;
+    }
+  }
+  return Math.round(offset);
+}
+
+export function pasteScratchpadClipboard(
+  page: ScratchPageData,
+  payload: ScratchpadClipboardPayload,
+  offsetX = GRID_SIZE * 2,
+  offsetY = GRID_SIZE * 2,
+  maxW?: number,
+  maxH?: number,
+): { nextPage: ScratchPageData; newCompIds: string[]; newWireIds: string[] } {
+  const srcBounds = getCircuitGroupBounds(
+    payload.components.map((c) => c.id),
+    payload.wires.map((w) => w.id),
+    { strokes: [], components: payload.components, wires: payload.wires },
+  );
+
+  const dx = clampUniformAxisOffset(offsetX, srcBounds.minX, srcBounds.maxX, maxW);
+  const dy = clampUniformAxisOffset(offsetY, srcBounds.minY, srcBounds.maxY, maxH);
+
+  const batchStamp = `${Date.now()}-${clipboardIdSeq++}-${Math.random().toString(36).slice(2, 6)}`;
+  let cSeq = 1;
+  const newComps: PlacedComponent[] = payload.components.map((c) => ({
+    ...c,
+    id: `cmp-${batchStamp}-${cSeq++}`,
+    x: c.x + dx,
+    y: c.y + dy,
+  }));
+
+  let wSeq = 1;
+  const newWires: ScratchWire[] = payload.wires.map((w) => ({
+    ...w,
+    id: `wire-${batchStamp}-${wSeq++}`,
+    points: w.points.map((pt) => ({ x: pt.x + dx, y: pt.y + dy })),
+  }));
+
+  return {
+    nextPage: {
+      ...page,
+      components: [...page.components, ...newComps],
+      wires: [...(page.wires ?? []), ...newWires],
+    },
+    newCompIds: newComps.map((c) => c.id),
+    newWireIds: newWires.map((w) => w.id),
+  };
+}
+
+function doesSegmentIntersectRect(
+  a: WirePoint,
+  b: WirePoint,
+  rect: { minX: number; minY: number; maxX: number; maxY: number },
+): boolean {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  let t0 = 0;
+  let t1 = 1;
+  const checks: Array<[number, number]> = [
+    [-dx, a.x - rect.minX],
+    [dx, rect.maxX - a.x],
+    [-dy, a.y - rect.minY],
+    [dy, rect.maxY - a.y],
+  ];
+
+  for (const [p, q] of checks) {
+    if (p === 0) {
+      if (q < 0) return false;
+    } else {
+      const r = q / p;
+      if (p < 0) {
+        if (r > t1) return false;
+        if (r > t0) t0 = r;
+      } else {
+        if (r < t0) return false;
+        if (r < t1) t1 = r;
+      }
+    }
+  }
+  return t0 <= t1;
+}
+
+export function findItemsInMarqueeRect(
+  page: ScratchPageData,
+  rect: { minX: number; minY: number; maxX: number; maxY: number },
+): { compIds: string[]; wireIds: string[] } {
+  const norm = {
+    minX: Math.min(rect.minX, rect.maxX),
+    minY: Math.min(rect.minY, rect.maxY),
+    maxX: Math.max(rect.minX, rect.maxX),
+    maxY: Math.max(rect.minY, rect.maxY),
+  };
+
+  const compIds: string[] = [];
+  for (const comp of page.components) {
+    const box = getComponentBox(comp);
+    if (
+      box.maxX >= norm.minX &&
+      box.minX <= norm.maxX &&
+      box.maxY >= norm.minY &&
+      box.minY <= norm.maxY
+    ) {
+      compIds.push(comp.id);
+    }
+  }
+
+  const wireIds: string[] = [];
+  for (const wire of page.wires ?? []) {
+    const pts = wire.points;
+    if (pts.length === 0) continue;
+    let matched = false;
+    for (let i = 0; i < pts.length; i++) {
+      const pt = pts[i];
+      if (pt.x >= norm.minX && pt.x <= norm.maxX && pt.y >= norm.minY && pt.y <= norm.maxY) {
+        matched = true;
+        break;
+      }
+      if (i > 0 && doesSegmentIntersectRect(pts[i - 1], pt, norm)) {
+        matched = true;
+        break;
+      }
+    }
+    if (matched) wireIds.push(wire.id);
+  }
+
+  return { compIds, wireIds };
+}
+
 /* ---------- Circuit-Aware Auto-Labeling (Isolation per Connected Circuit) ---------- */
 
 const SUBSCRIPT_TO_ASCII: Record<string, string> = {

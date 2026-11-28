@@ -103,13 +103,13 @@ function buildAppMenu(courses = installedMenuCourses) {
     {
       label: 'Edit',
       submenu: [
-        { role: 'undo' },
-        { role: 'redo' },
+        { role: 'undo', registerAccelerator: process.platform === 'darwin' },
+        { role: 'redo', registerAccelerator: process.platform === 'darwin' },
         { type: 'separator' },
-        { role: 'cut' },
-        { role: 'copy' },
-        { role: 'paste' },
-        { role: 'selectAll' },
+        { role: 'cut', registerAccelerator: process.platform === 'darwin' },
+        { role: 'copy', registerAccelerator: process.platform === 'darwin' },
+        { role: 'paste', registerAccelerator: process.platform === 'darwin' },
+        { role: 'selectAll', registerAccelerator: process.platform === 'darwin' },
       ],
     },
     {

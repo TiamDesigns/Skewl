@@ -1,7 +1,7 @@
 {
   "name": "skewl",
   "private": true,
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "Skewl — Multi-course interactive desktop study studio featuring ELG 2138 Circuit Theory I & CEG 3136 Computer Architecture II",
   "author": "Skewl",
   "repository": {
