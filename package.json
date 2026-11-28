@@ -1,9 +1,13 @@
 {
   "name": "skewl",
   "private": true,
-  "version": "1.5.1",
+  "version": "1.5.2",
   "description": "Skewl — Multi-course interactive desktop study studio featuring ELG 2138 Circuit Theory I & CEG 3136 Computer Architecture II",
   "author": "Skewl",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/TiamDesigns/Skewl.git"
+  },
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
@@ -21,11 +25,24 @@
     "version:fix": "node scripts/version.cjs --bump=fix",
     "version:feature": "node scripts/version.cjs --bump=feature",
     "version:major": "node scripts/version.cjs --bump=major",
-    "release:all": "npm run android:build && npm run desktop:build"
+    "release:all": "npm run android:build && npm run desktop:build",
+    "release:github": "node scripts/publish-github-release.cjs"
   },
   "build": {
     "appId": "app.skewl.desktop",
     "productName": "Skewl",
+    "compression": "maximum",
+    "electronLanguages": [
+      "en-US"
+    ],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "TiamDesigns",
+        "repo": "Skewl",
+        "releaseType": "release"
+      }
+    ],
     "directories": {
       "output": "release",
       "buildResources": "build"
@@ -40,6 +57,7 @@
     ],
     "win": {
       "icon": "build/icon.ico",
+      "verifyUpdateCodeSignature": false,
       "target": [
         {
           "target": "nsis",
@@ -60,6 +78,8 @@
       "perMachine": false,
       "allowToChangeInstallationDirectory": false,
       "deleteAppDataOnUninstall": false,
+      "include": "build/installer.nsh",
+      "differentialPackage": true,
       "artifactName": "Skewl-${version}-Setup.exe"
     },
     "portable": {
@@ -67,17 +87,13 @@
     }
   },
   "dependencies": {
-    "@capacitor/android": "^8.6.2",
-    "@capacitor/core": "^8.6.2",
-    "@capacitor/local-notifications": "^8.3.1",
-    "katex": "^0.16.21",
-    "lucide-react": "^0.475.0",
-    "mathjs": "^14.2.1",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "electron-updater": "^6.8.11"
   },
   "devDependencies": {
+    "@capacitor/android": "^8.6.2",
     "@capacitor/cli": "^8.6.2",
+    "@capacitor/core": "^8.6.2",
+    "@capacitor/local-notifications": "^8.3.1",
     "@tailwindcss/vite": "^4.0.9",
     "@types/katex": "^0.16.7",
     "@types/react": "^19.0.10",
@@ -86,6 +102,11 @@
     "concurrently": "^10.0.7",
     "electron": "^45.4.1",
     "electron-builder": "^26.18.0",
+    "katex": "^0.16.21",
+    "lucide-react": "^0.475.0",
+    "mathjs": "^14.2.1",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
     "tailwindcss": "^4.0.9",
     "typescript": "^5.7.3",
     "vitest": "^3.0.7",

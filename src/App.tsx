@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { BookOpen, Calculator, Home, PanelLeft, PenTool } from 'lucide-react';
+import { BookOpen, Calculator, Download, Home, PanelLeft, PenTool, RefreshCw, RotateCw } from 'lucide-react';
 import { BUILTIN_COURSES, type CourseDefinition } from './courses/registry';
 import {
   CURRICULUM_MODULES,
@@ -50,6 +50,7 @@ import { Sidebar } from './components/layout/Sidebar';
 import { FormulaDrawer } from './components/layout/FormulaDrawer';
 import { SettingsModal, type SettingsTab } from './components/layout/SettingsModal';
 import { TabletSyncModal, type BeforeInstallPromptEvent } from './components/layout/TabletSyncModal';
+import { UpdatePromptModal } from './components/layout/UpdatePromptModal';
 import { ScratchPad } from './components/common/ScratchPad';
 import { EngineeringCalculator } from './components/common/EngineeringCalculator';
 import { StreakTierBanner } from './components/common/StreakTierBanner';
@@ -134,6 +135,9 @@ function AppContent() {
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('appearance');
   const [tabletSyncOpen, setTabletSyncOpen] = useState(false);
   const [installPromptEvent, setInstallPromptEvent] = useState<BeforeInstallPromptEvent | null>(null);
+  const [updateState, setUpdateState] = useState<DesktopUpdateState | null>(null);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const dismissedUpdateVersionRef = useRef<string | null>(null);
 
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => {
     try {
@@ -271,6 +275,39 @@ function AppContent() {
   }, []);
 
   useEffect(() => {
+    const api = window.desktopAPI;
+    if (!api?.onUpdateState) return;
+    let active = true;
+    api
+      .getUpdateState?.()
+      .then((initial) => {
+        if (active && initial) setUpdateState(initial);
+      })
+      .catch(() => {});
+
+    return api.onUpdateState((next) => {
+      if (!active) return;
+      setUpdateState(next);
+      if (
+        next.status === 'available' &&
+        (!next.silent || next.availableVersion !== dismissedUpdateVersionRef.current)
+      ) {
+        setUpdateModalOpen(true);
+      } else if (next.status === 'downloaded') {
+        setUpdateModalOpen(true);
+      } else if (
+        !next.silent &&
+        (next.status === 'checking' ||
+          next.status === 'not-available' ||
+          next.status === 'error' ||
+          next.status === 'unsupported')
+      ) {
+        setUpdateModalOpen(true);
+      }
+    });
+  }, []);
+
+  useEffect(() => {
     if (!window.desktopAPI) return;
     return window.desktopAPI.onMenuAction(({ action, payload }) => {
       switch (action) {
@@ -287,6 +324,9 @@ function AppContent() {
           break;
         case 'open-tablet':
           setTabletSyncOpen(true);
+          break;
+        case 'open-update-modal':
+          setUpdateModalOpen(true);
           break;
         case 'toggle-theme':
           setThemeId((cur) => {
@@ -820,34 +860,70 @@ function AppContent() {
               )}
             </div>
 
-            {!examZoneOpen && ((isCircuitCourse && activeMeta) || (isCegCourse && activeCegMeta)) && (
-              <div className="inline-flex items-center gap-1 p-0.5 rounded-lg skewl-plaque shrink-0">
-                <button
-                  type="button"
-                  onClick={() => handleSetSectionView('lesson')}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-bold transition-colors ${
-                    currentViewMode === 'lesson'
-                      ? 'skewl-accent-bg text-white'
-                      : 'opacity-80 hover:opacity-100'
-                  }`}
-                >
-                  <BookOpen className="w-3.5 h-3.5" />
-                  <span>Lesson</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSetSectionView('practice')}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-bold transition-colors ${
-                    currentViewMode === 'practice'
-                      ? 'skewl-accent-bg text-white'
-                      : 'opacity-80 hover:opacity-100'
-                  }`}
-                >
-                  <PenTool className="w-3.5 h-3.5" />
-                  <span>Practice</span>
-                </button>
-              </div>
-            )}
+            <div className="flex items-center gap-2 shrink-0">
+              {updateState &&
+                (updateState.status === 'available' ||
+                  updateState.status === 'downloading' ||
+                  updateState.status === 'downloaded') && (
+                  <button
+                    type="button"
+                    onClick={() => setUpdateModalOpen(true)}
+                    style={
+                      updateState.status === 'downloaded'
+                        ? { borderColor: 'var(--accent)', color: 'var(--accent)' }
+                        : { borderColor: 'var(--accent-gold)', color: 'var(--accent-gold)' }
+                    }
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 skewl-tactile-btn skewl-surface-soft text-xs font-bold"
+                    title="View Skewl update status"
+                  >
+                    {updateState.status === 'downloading' ? (
+                      <>
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        <span>Updating {Math.max(0, Math.min(100, Math.round(updateState.percent || 0)))}%</span>
+                      </>
+                    ) : updateState.status === 'downloaded' ? (
+                      <>
+                        <RotateCw className="w-3.5 h-3.5" />
+                        <span>Install v{updateState.availableVersion ?? 'update'}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Update v{updateState.availableVersion ?? 'new'}</span>
+                      </>
+                    )}
+                  </button>
+                )}
+
+              {!examZoneOpen && ((isCircuitCourse && activeMeta) || (isCegCourse && activeCegMeta)) && (
+                <div className="inline-flex items-center gap-1 p-0.5 rounded-lg skewl-plaque shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleSetSectionView('lesson')}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-bold transition-colors ${
+                      currentViewMode === 'lesson'
+                        ? 'skewl-accent-bg text-white'
+                        : 'opacity-80 hover:opacity-100'
+                    }`}
+                  >
+                    <BookOpen className="w-3.5 h-3.5" />
+                    <span>Lesson</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSetSectionView('practice')}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-bold transition-colors ${
+                      currentViewMode === 'practice'
+                        ? 'skewl-accent-bg text-white'
+                        : 'opacity-80 hover:opacity-100'
+                    }`}
+                  >
+                    <PenTool className="w-3.5 h-3.5" />
+                    <span>Practice</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </header>
 
           <main
@@ -1140,6 +1216,16 @@ function AppContent() {
           setJustBadgeMod(null);
           setDrillTrigger((n) => n + 1);
         }}
+        updateState={updateState}
+        onCheckForUpdates={
+          window.desktopAPI?.checkForUpdates
+            ? () => {
+                setSettingsOpen(false);
+                setUpdateModalOpen(true);
+                void window.desktopAPI?.checkForUpdates?.();
+              }
+            : undefined
+        }
       />
 
       <SectionCompleteModal
@@ -1202,6 +1288,29 @@ function AppContent() {
         onClose={() => setTabletSyncOpen(false)}
         installPromptEvent={installPromptEvent}
         onClearInstallPrompt={() => setInstallPromptEvent(null)}
+      />
+
+      <UpdatePromptModal
+        open={updateModalOpen}
+        state={updateState}
+        onClose={() => {
+          if (updateState?.status === 'available' && updateState.availableVersion) {
+            dismissedUpdateVersionRef.current = updateState.availableVersion;
+          }
+          setUpdateModalOpen(false);
+        }}
+        onCheckAgain={() => {
+          void window.desktopAPI?.checkForUpdates?.();
+        }}
+        onDownload={() => {
+          void window.desktopAPI?.downloadUpdate?.();
+        }}
+        onInstall={() => {
+          void window.desktopAPI?.installUpdate?.();
+        }}
+        onOpenReleasePage={() => {
+          void window.desktopAPI?.openReleasePage?.();
+        }}
       />
     </div>
   );

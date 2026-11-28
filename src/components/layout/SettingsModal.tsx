@@ -6,6 +6,7 @@ import {
   FolderOpen,
   Palette,
   PenTool,
+  RefreshCw,
   RotateCcw,
   Tablet,
   Trash2,
@@ -64,6 +65,8 @@ interface SettingsModalProps {
   activeCegModule?: CegModuleId;
   onResetCurrentSection: () => void;
   onResetAllProgress: () => void;
+  updateState?: DesktopUpdateState | null;
+  onCheckForUpdates?: () => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -92,6 +95,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   activeCegModule = 'arch1',
   onResetCurrentSection,
   onResetAllProgress,
+  updateState,
+  onCheckForUpdates,
 }) => {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [libraryView, setLibraryView] = useState<'saved' | 'trash'>('saved');
@@ -580,6 +585,62 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
               </section>
+
+              {onCheckForUpdates && (
+                <section className="space-y-2.5 pt-3 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+                  <div className="font-mono-eng font-bold uppercase tracking-wider text-[11px] opacity-75">
+                    Desktop App &amp; Updates
+                  </div>
+                  <div className="skewl-plaque p-3 flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="space-y-0.5">
+                      <div className="font-bold flex items-center gap-2">
+                        <span>
+                          Skewl v
+                          {updateState?.currentVersion ??
+                            (typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '')}
+                        </span>
+                        {updateState?.status === 'available' && updateState.availableVersion && (
+                          <span
+                            className="text-[10px] font-mono-eng px-1.5 py-0.5 rounded border font-bold"
+                            style={{ borderColor: 'var(--accent-gold)', color: 'var(--accent-gold)' }}
+                          >
+                            Update v{updateState.availableVersion} available
+                          </span>
+                        )}
+                        {updateState?.status === 'downloaded' && updateState.availableVersion && (
+                          <span
+                            className="text-[10px] font-mono-eng px-1.5 py-0.5 rounded border font-bold"
+                            style={{ borderColor: 'var(--accent)', color: 'var(--accent)' }}
+                          >
+                            v{updateState.availableVersion} ready to install
+                          </span>
+                        )}
+                        {updateState?.status === 'not-available' && (
+                          <span
+                            className="text-[10px] font-mono-eng px-1.5 py-0.5 rounded border font-bold opacity-80"
+                            style={{ borderColor: 'var(--border-subtle)' }}
+                          >
+                            Up to date
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] opacity-75">
+                        Checks GitHub Releases (TiamDesigns/Skewl) for new versions.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={onCheckForUpdates}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 skewl-tactile-btn skewl-surface font-bold"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${updateState?.status === 'checking' ? 'animate-spin' : ''}`}
+                      />
+                      <span>Check for Updates</span>
+                    </button>
+                  </div>
+                </section>
+              )}
             </>
           )}
 

@@ -2,9 +2,11 @@ const { app, BrowserWindow, Menu, shell, dialog, ipcMain } = require('electron')
 const path = require('node:path');
 const fs = require('node:fs');
 const { startTabletServer } = require('../scripts/tablet-server.cjs');
+const { initAutoUpdater } = require('./updater.cjs');
 
 let mainWindow = null;
 let tabletServerState = null;
+let updaterController = null;
 
 const isDev = Boolean(process.env.ELECTRON_RENDERER_URL);
 const isSmokeTest = process.argv.includes('--smoke-test');
@@ -129,6 +131,13 @@ function buildAppMenu() {
           click: () => sendMenuAction('toggle-formulas'),
         },
         {
+          label: 'Check for Updates...',
+          click: () => {
+            sendMenuAction('open-update-modal');
+            updaterController?.checkForUpdates({ silent: false });
+          },
+        },
+        {
           label: 'About Skewl',
           click: () => {
             dialog.showMessageBox(mainWindow, {
@@ -136,7 +145,7 @@ function buildAppMenu() {
               title: 'About Skewl',
               message: 'Skewl · Interactive Course Studio',
               detail:
-                'Multi-course desktop learning studio featuring ELG 2138 Circuit Theory I, CEG 3136 Computer Architecture II (ARM Cortex-M & Embedded C), interactive scratchpads, and custom course workspaces.',
+                `Version ${app.getVersion()}\n\nMulti-course desktop learning studio featuring ELG 2138 Circuit Theory I, CEG 3136 Computer Architecture II (ARM Cortex-M & Embedded C), interactive scratchpads, and custom course workspaces.`,
             });
           },
         },
@@ -214,15 +223,23 @@ function createWindow() {
     mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
   }
 
+  if (app.isPackaged && !isSmokeTest) {
+    mainWindow.webContents.once('did-finish-load', () => {
+      updaterController?.scheduleStartupCheck();
+    });
+  }
+
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
 }
 
-const gotSingleInstanceLock = app.requestSingleInstanceLock();
+const gotSingleInstanceLock = isSmokeTest ? true : app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
   app.quit();
 } else {
+  updaterController = initAutoUpdater({ getMainWindow: () => mainWindow, isSmokeTest });
+
   app.on('second-instance', () => {
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
@@ -274,6 +291,7 @@ if (!gotSingleInstanceLock) {
   });
 
   app.on('will-quit', () => {
+    updaterController?.clearTimers();
     if (tabletServerState?.server) {
       tabletServerState.server.close();
       tabletServerState = null;
