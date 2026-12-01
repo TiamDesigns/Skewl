@@ -7,6 +7,8 @@ import {
   CheckCircle2,
   Cpu,
   Download,
+  Notebook,
+  NotebookPen,
   Plus,
   RefreshCw,
   Search,
@@ -26,6 +28,7 @@ import {
   getLocalDateIso,
   type StudyPlannerState,
 } from '../../engine/studyPlanner';
+import type { SavedScratchpad } from '../../engine/scratchpadStore';
 import type { ModuleProgress } from '../../engine/types';
 import { SkewlLogo } from '../common/SkewlLogo';
 import { StudyPlannerHub } from './StudyPlannerHub';
@@ -36,6 +39,9 @@ interface CourseHubProps {
   courseProgressMap: Record<string, Record<string, ModuleProgress>>;
   plannerState: StudyPlannerState;
   onChangePlannerState: (next: StudyPlannerState) => void;
+  scratchpadLibrary?: SavedScratchpad[];
+  onOpenNotebook?: (courseId?: string) => void;
+  onOpenStandaloneScratchpad?: () => void;
   onOpenCourse: (courseId: string) => void;
   onOpenModule?: (courseId: string, moduleId?: string, subjectId?: string) => void;
   onAddCourse: (course: Omit<CourseDefinition, 'id' | 'engine'>) => void;
@@ -74,6 +80,9 @@ export const CourseHub: React.FC<CourseHubProps> = ({
   courseProgressMap,
   plannerState,
   onChangePlannerState,
+  scratchpadLibrary = [],
+  onOpenNotebook,
+  onOpenStandaloneScratchpad,
   onOpenCourse,
   onOpenModule,
   onAddCourse,
@@ -180,6 +189,28 @@ export const CourseHub: React.FC<CourseHubProps> = ({
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onOpenNotebook && (
+            <button
+              type="button"
+              onClick={() => onOpenNotebook()}
+              className="inline-flex items-center gap-2 px-3.5 py-2.5 skewl-tactile-btn skewl-surface-soft text-xs font-bold"
+            >
+              <Notebook className="w-4 h-4" style={{ color: 'var(--accent-gold)' }} />
+              <span>
+                Master Notebook{scratchpadLibrary.length > 0 ? ` (${scratchpadLibrary.length})` : ''}
+              </span>
+            </button>
+          )}
+          {onOpenStandaloneScratchpad && (
+            <button
+              type="button"
+              onClick={onOpenStandaloneScratchpad}
+              className="inline-flex items-center gap-2 px-3.5 py-2.5 skewl-tactile-btn skewl-surface-soft text-xs font-bold"
+            >
+              <NotebookPen className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+              <span>Open Scratchpad</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -440,6 +471,7 @@ export const CourseHub: React.FC<CourseHubProps> = ({
                       catalogMatch.sha256 !== pack.manifest.sha256)),
               );
               const isUpdating = Boolean(installingIds[course.id]);
+              const courseNoteCount = scratchpadLibrary.filter((p) => p.courseId === course.id).length;
 
               return (
                 <div
@@ -582,6 +614,17 @@ export const CourseHub: React.FC<CourseHubProps> = ({
                     </div>
 
                     <div className="flex items-center gap-2">
+                      {onOpenNotebook && courseNoteCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenNotebook(course.id)}
+                          className="inline-flex items-center gap-1 px-2.5 py-2 skewl-tactile-btn skewl-surface-soft text-xs font-bold shrink-0"
+                          title={`Open ${course.code} notes in Master Notebook`}
+                        >
+                          <Notebook className="w-3.5 h-3.5" style={{ color: 'var(--accent-gold)' }} />
+                          <span className="font-mono-eng">{courseNoteCount}</span>
+                        </button>
+                      )}
                       {hasPackUpdate && catalogMatch && (
                         <button
                           type="button"

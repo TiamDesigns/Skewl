@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Calculator, Download, Home, PanelLeft, PenTool, RefreshCw, RotateCw } from 'lucide-react';
+import { BookOpen, Calculator, Download, Home, Notebook, PanelLeft, PenTool, RefreshCw, RotateCw } from 'lucide-react';
 import type { CourseCatalog, CourseModuleMeta, CoursePackManifest, CoursePackPlugin } from './courses/coursePackTypes';
 import { evaluateCoursePack, unloadCoursePackStyles } from './courses/coursePackLoader';
 import {
@@ -28,6 +28,7 @@ import {
 } from './engine/progression';
 import {
   deleteScratchpadFromLibrary,
+  duplicateScratchpadInLibrary,
   emptyScratchpadTrash,
   loadScratchpadLibrary,
   loadScratchpadPrefs,
@@ -37,6 +38,7 @@ import {
   restoreScratchpadFromTrash,
   saveScratchpadPrefs,
   saveScratchpadToLibrary,
+  updateScratchpadMetaInLibrary,
   type SavedScratchpad,
   type ScratchPadDock,
   type ScratchpadPreferences,
@@ -57,6 +59,7 @@ import { FormulaDrawer } from './components/layout/FormulaDrawer';
 import { SettingsModal, type SettingsTab } from './components/layout/SettingsModal';
 import { TabletSyncModal, type BeforeInstallPromptEvent } from './components/layout/TabletSyncModal';
 import { UpdatePromptModal } from './components/layout/UpdatePromptModal';
+import { MasterNotebookView } from './components/common/MasterNotebookView';
 import { ScratchPad } from './components/common/ScratchPad';
 import { EngineeringCalculator } from './components/common/EngineeringCalculator';
 import { StreakTierBanner } from './components/common/StreakTierBanner';
@@ -113,6 +116,9 @@ function AppContent() {
   const { activeNetlist } = useActiveCircuit();
   const { activeCode } = useActiveCode();
   const [activeCourseId, setActiveCourseId] = useState<string | 'hub'>('hub');
+  const [activeView, setActiveView] = useState<'hub' | 'course' | 'notebook' | 'scratchpad'>('hub');
+  const [notebookInitialFolder, setNotebookInitialFolder] = useState<string>('all');
+  const [returnCourseId, setReturnCourseId] = useState<string | null>(null);
 
   const [installedPacks, setInstalledPacks] = useState<Record<string, CoursePackPlugin>>({});
   const [courseProgressMap, setCourseProgressMap] = useState<
@@ -468,6 +474,7 @@ function AppContent() {
     });
     if (activeCourseId === courseId) {
       setActiveCourseId('hub');
+      setActiveView('hub');
       setExamZoneOpen(false);
     }
   };
@@ -541,14 +548,27 @@ function AppContent() {
       switch (action) {
         case 'go-home':
           setActiveCourseId('hub');
+          setActiveView('hub');
           setExamZoneOpen(false);
           break;
         case 'open-catalog':
           setActiveCourseId('hub');
+          setActiveView('hub');
           setExamZoneOpen(false);
           window.requestAnimationFrame(() => {
             document.getElementById('course-hub-catalog')?.scrollIntoView({ behavior: 'smooth' });
           });
+          break;
+        case 'open-notebook':
+          setScratchpadLibrary(loadScratchpadLibrary());
+          setTrashedScratchpads(loadTrashedScratchpads());
+          setNotebookInitialFolder('all');
+          setActiveView('notebook');
+          setExamZoneOpen(false);
+          break;
+        case 'open-scratchpad':
+          setActiveView('scratchpad');
+          setExamZoneOpen(false);
           break;
         case 'open-settings':
           setSettingsInitialTab('appearance');
@@ -581,6 +601,7 @@ function AppContent() {
               if (parsed.courseId && installedPacksRef.current[parsed.courseId]) {
                 const pack = installedPacksRef.current[parsed.courseId];
                 setActiveCourseId(parsed.courseId);
+                setActiveView('course');
                 setExamZoneOpen(false);
                 if (parsed.moduleId && pack.modules.some((m) => m.id === parsed.moduleId)) {
                   setActiveModuleByCourse((prev) => ({
@@ -611,6 +632,7 @@ function AppContent() {
 
   const handleSelectCourseModule = (courseId: string, modId: string) => {
     setActiveCourseId(courseId);
+    setActiveView('course');
     setExamZoneOpen(false);
     setActiveModuleByCourse((prev) => ({ ...prev, [courseId]: modId }));
     setJustLostLifeMod(null);
@@ -619,6 +641,7 @@ function AppContent() {
   };
 
   const handleSelectSubject = (courseId: string, modId: string, subjectId: string) => {
+    setActiveView('course');
     setExamZoneOpen(false);
     setActiveSubjectByCourseModule((prev) => ({
       ...prev,
@@ -797,6 +820,7 @@ function AppContent() {
     };
     setCustomCourses((prev) => [...prev, newCourse]);
     setActiveCourseId(newCourse.id);
+    setActiveView('course');
   };
 
   const handleUpdateCustomCourse = (updated: CourseDefinition) => {
@@ -805,7 +829,10 @@ function AppContent() {
 
   const handleDeleteCustomCourse = (courseId: string) => {
     setCustomCourses((prev) => prev.filter((c) => c.id !== courseId));
-    if (activeCourseId === courseId) setActiveCourseId('hub');
+    if (activeCourseId === courseId) {
+      setActiveCourseId('hub');
+      if (activeView === 'course') setActiveView('hub');
+    }
   };
 
   const handleResetCurrentSection = () => {
@@ -829,20 +856,88 @@ function AppContent() {
     setDrillTrigger((n) => n + 1);
   };
 
-  const isOnCourseHub = activeCourseId === 'hub' && !examZoneOpen;
-  const showToolsDock = !isOnCourseHub;
-  const effectiveScratchPadOpen = showToolsDock && scratchPadOpen;
+  const openNotebook = useCallback((courseId?: string | null) => {
+    refreshScratchpadCollections();
+    setNotebookInitialFolder(courseId ?? 'all');
+    setActiveView('notebook');
+    setExamZoneOpen(false);
+  }, []);
+
+  const openNewNoteInStandalone = useCallback(
+    (courseId?: string | null) => {
+      const targetCourse = courseId ? allCourses.find((c) => c.id === courseId) ?? null : null;
+      const targetPack = courseId ? installedPacks[courseId] ?? null : null;
+      const freshPad: SavedScratchpad = {
+        id: `pad-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        title: targetCourse ? `${targetCourse.code} Note` : 'Untitled Note',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        courseId: targetCourse?.id ?? null,
+        courseCode: targetCourse?.code,
+        courseTitle: targetCourse?.title,
+        courseAccentHex: targetCourse?.accentHex,
+        toolkit: targetPack?.manifest.scratchpadMode ?? 'none',
+        courseMode: targetPack?.manifest.scratchpadMode ?? 'circuit',
+        pattern: scratchpadPrefs.defaultPattern,
+        tone: scratchpadPrefs.tonePref === 'auto' ? activeThemeMeta.mode : scratchpadPrefs.tonePref,
+        pages: [{ strokes: [], components: [], wires: [], textBoxes: [], images: [] }],
+      };
+      setLoadedScratchpad(freshPad);
+      setReturnCourseId(activeView === 'course' && activeCourse ? activeCourse.id : null);
+      setActiveView('scratchpad');
+      setExamZoneOpen(false);
+    },
+    [allCourses, installedPacks, scratchpadPrefs, activeThemeMeta.mode, activeView, activeCourse],
+  );
+
+  const openExistingNoteInStandalone = useCallback(
+    (pad: SavedScratchpad) => {
+      setLoadedScratchpad({ ...pad });
+      setReturnCourseId(activeView === 'course' && activeCourse ? activeCourse.id : null);
+      setActiveView('scratchpad');
+      setExamZoneOpen(false);
+    },
+    [activeView, activeCourse],
+  );
+
+  const isStandaloneScratchpad = activeView === 'scratchpad';
+  const showToolsDock = activeView === 'course';
+  const effectiveScratchPadOpen = isStandaloneScratchpad || (showToolsDock && scratchPadOpen);
+
+  const effectivePadCourse =
+    activeView === 'course'
+      ? activeCourse
+      : returnCourseId
+        ? allCourses.find((c) => c.id === returnCourseId) ?? null
+        : null;
+  const effectivePadPack =
+    activeView === 'course'
+      ? activePack
+      : returnCourseId
+        ? installedPacks[returnCourseId] ?? null
+        : null;
+  const returnCourseObj = returnCourseId
+    ? allCourses.find((c) => c.id === returnCourseId) ?? null
+    : null;
+  const activeCourseNotes = useMemo(() => {
+    if (!activeCourse) return [];
+    return scratchpadLibrary
+      .filter((p) => p.courseId === activeCourse.id)
+      .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || b.updatedAt - a.updatedAt);
+  }, [activeCourse, scratchpadLibrary]);
 
   const activeScrollKey =
-    examZoneOpen && activePack
-      ? `${activePack.id}:exam-zone`
-      : activeCourseId === 'hub'
-        ? 'course-hub'
-        : activeCourse?.engine === 'custom-syllabus'
-          ? `custom:${activeCourseId}`
-          : activePack && activeMeta
-            ? `${activePack.id}:${activeMeta.id}:${currentSubjectId}:${currentViewMode}`
-            : 'course-hub';
+    activeView === 'notebook'
+      ? 'master-notebook'
+      : examZoneOpen && activePack
+        ? `${activePack.id}:exam-zone`
+        : activeView === 'hub' || activeCourseId === 'hub'
+          ? 'course-hub'
+          : activeCourse?.engine === 'custom-syllabus'
+            ? `custom:${activeCourseId}`
+            : activePack && activeMeta
+              ? `${activePack.id}:${activeMeta.id}:${currentSubjectId}:${currentViewMode}`
+              : 'course-hub';
 
   useLayoutEffect(() => {
     const el = mainScrollRef.current;
@@ -862,8 +957,9 @@ function AppContent() {
     return () => window.cancelAnimationFrame(rafId);
   }, [activeScrollKey]);
 
-  const splitFlexClass =
-    !effectiveScratchPadOpen || scratchPadDock === 'float'
+  const splitFlexClass = isStandaloneScratchpad
+    ? 'flex-row'
+    : !effectiveScratchPadOpen || scratchPadDock === 'float'
       ? 'flex-row'
       : scratchPadDock === 'right'
         ? 'flex-row'
@@ -879,8 +975,17 @@ function AppContent() {
         courses={allCourses}
         installedPacks={installedPacks}
         activeCourseId={activeCourseId}
+        activeView={activeView}
+        noteCount={scratchpadLibrary.length}
+        onOpenNotebook={() => openNotebook('all')}
+        onOpenStandaloneScratchpad={() => {
+          setReturnCourseId(activeView === 'course' && activeCourse ? activeCourse.id : null);
+          setActiveView('scratchpad');
+          setExamZoneOpen(false);
+        }}
         onSelectCourse={(id) => {
           setActiveCourseId(id);
+          setActiveView(id === 'hub' ? 'hub' : 'course');
           setExamZoneOpen(false);
           setJustLostLifeMod(null);
           setJustResetMod(null);
@@ -896,7 +1001,10 @@ function AppContent() {
         formulasOpen={formulasOpen}
         onOpenFormulas={() => setFormulasOpen(true)}
         examZoneOpen={examZoneOpen}
-        onOpenExamZone={() => setExamZoneOpen(true)}
+        onOpenExamZone={() => {
+          setActiveView('course');
+          setExamZoneOpen(true);
+        }}
         onOpenSettings={() => {
           refreshScratchpadCollections();
           setSettingsInitialTab('appearance');
@@ -909,7 +1017,13 @@ function AppContent() {
         data-split-root="true"
         className={`flex-1 min-h-0 min-w-0 h-full flex overflow-hidden ${splitFlexClass}`}
       >
-        <div className="relative flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+        <div
+          className={
+            isStandaloneScratchpad
+              ? 'hidden'
+              : 'relative flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden'
+          }
+        >
           {/* Persistent Non-Scrolling Top Header: Course/Chapter + Permanent Lesson/Practice Toggle */}
           <header
             className="shrink-0 z-20 border-b px-3 sm:px-5 lg:px-6 py-2.5 flex items-center justify-between gap-2 min-w-0 skewl-surface"
@@ -928,11 +1042,12 @@ function AppContent() {
                 <PanelLeft className="w-4 h-4" />
               </button>
 
-              {(activeCourseId !== 'hub' || examZoneOpen) && (
+              {(activeView !== 'hub' || examZoneOpen) && (
                 <button
                   type="button"
                   onClick={() => {
                     setActiveCourseId('hub');
+                    setActiveView('hub');
                     setExamZoneOpen(false);
                   }}
                   style={{
@@ -948,7 +1063,24 @@ function AppContent() {
                 </button>
               )}
 
-              {examZoneOpen && activePack ? (
+              {activeView === 'notebook' ? (
+                <div className="min-w-0 flex items-center gap-2">
+                  <span
+                    style={{
+                      backgroundColor: 'var(--bg-surface-soft)',
+                      borderColor: 'var(--accent-gold)',
+                      color: 'var(--accent-gold)',
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[5px] border text-[10px] font-mono-eng font-bold uppercase tracking-wider shrink-0"
+                  >
+                    <Notebook className="w-3 h-3" />
+                    <span>All Courses</span>
+                  </span>
+                  <h1 className="text-sm sm:text-base font-display-ghibli font-bold truncate">
+                    Master Notebook
+                  </h1>
+                </div>
+              ) : examZoneOpen && activePack ? (
                 <div className="min-w-0 flex items-center gap-2">
                   <span
                     style={{
@@ -1072,24 +1204,60 @@ function AppContent() {
             className="@container flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden p-3 sm:p-5 lg:p-6"
           >
             <div className="max-w-[1440px] w-full mx-auto space-y-4 pb-20">
-              {examZoneOpen && activePack ? (
+              {activeView === 'notebook' ? (
+                <MasterNotebookView
+                  courses={allCourses}
+                  library={scratchpadLibrary}
+                  trash={trashedScratchpads}
+                  initialFolder={notebookInitialFolder}
+                  onOpenNote={openExistingNoteInStandalone}
+                  onNewNote={openNewNoteInStandalone}
+                  onUpdateNoteMeta={(id, patch) => {
+                    setScratchpadLibrary(updateScratchpadMetaInLibrary(id, patch));
+                  }}
+                  onDuplicateNote={(id) => {
+                    const res = duplicateScratchpadInLibrary(id);
+                    setScratchpadLibrary(res.library);
+                  }}
+                  onDeleteNote={(id) => {
+                    setScratchpadLibrary(deleteScratchpadFromLibrary(id));
+                    setTrashedScratchpads(loadTrashedScratchpads());
+                  }}
+                  onRestoreTrash={(id) => {
+                    const res = restoreScratchpadFromTrash(id);
+                    setScratchpadLibrary(res.library);
+                    setTrashedScratchpads(res.trash);
+                  }}
+                  onEmptyTrash={() => {
+                    setTrashedScratchpads(emptyScratchpadTrash());
+                  }}
+                  onImportJson={(pad) => {
+                    setScratchpadLibrary(saveScratchpadToLibrary(pad));
+                  }}
+                />
+              ) : examZoneOpen && activePack ? (
                 activePack.renderExamZone({ onExit: () => setExamZoneOpen(false) })
               ) : (
                 <>
-                  {(activeCourseId === 'hub' || (!activePack && activeCourse?.engine !== 'custom-syllabus')) && (
+                  {(activeView === 'hub' || activeCourseId === 'hub' || (!activePack && activeCourse?.engine !== 'custom-syllabus')) && (
                     <CourseHub
                       courses={allCourses}
                       installedPacks={installedPacks}
                       courseProgressMap={courseProgressMap}
                       plannerState={plannerState}
                       onChangePlannerState={handleUpdatePlannerState}
+                      scratchpadLibrary={scratchpadLibrary}
+                      onOpenNotebook={openNotebook}
+                      onOpenStandaloneScratchpad={() => openNewNoteInStandalone(null)}
                       onOpenCourse={(id) => {
                         setExamZoneOpen(false);
                         setActiveCourseId(id);
+                        setActiveView('course');
                       }}
                       onOpenModule={(courseId, modId, subjectId) => {
                         setExamZoneOpen(false);
                         setActiveCourseId(courseId);
+                        setActiveView('course');
                         if (modId) {
                           setActiveModuleByCourse((prev) => ({ ...prev, [courseId]: modId }));
                           if (subjectId) {
@@ -1129,14 +1297,19 @@ function AppContent() {
                     />
                   )}
 
-                  {activeCourse?.engine === 'custom-syllabus' && (
+                  {activeView === 'course' && activeCourse?.engine === 'custom-syllabus' && (
                     <CustomCourseView
                       course={activeCourse}
                       onUpdateCourse={handleUpdateCustomCourse}
+                      courseNotes={activeCourseNotes}
+                      onOpenNote={openExistingNoteInStandalone}
+                      onNewCourseNote={() => openNewNoteInStandalone(activeCourse.id)}
+                      onOpenCourseNotebook={() => openNotebook(activeCourse.id)}
+                      onOpenDockedScratchpad={() => setScratchPadOpen(true)}
                     />
                   )}
 
-                  {activePack && activeMeta && (
+                  {activeView === 'course' && activePack && activeMeta && (
                     <>
                       <StreakTierBanner
                         meta={activeMeta}
@@ -1232,14 +1405,66 @@ function AppContent() {
           open={effectiveScratchPadOpen}
           onClose={() => setScratchPadOpen(false)}
           appThemeMode={activeThemeMeta.mode}
-          courseMode={activePack?.manifest.scratchpadMode ?? 'circuit'}
-          contextLabel={
-            activePack && activeMeta
-              ? `${activeMeta.shortTitle} · Tier ${getDifficultyTier(currentSubStreak)}`
-              : undefined
+          courseMode={effectivePadPack?.manifest.scratchpadMode ?? 'circuit'}
+          displayMode={isStandaloneScratchpad ? 'standalone' : 'docked'}
+          defaultToolkit={
+            activeView === 'course'
+              ? effectivePadPack?.manifest.scratchpadMode ?? 'none'
+              : 'none'
           }
-          activeNetlist={activePack?.manifest.scratchpadMode === 'circuit' ? activeNetlist : null}
-          activeCode={activePack?.manifest.scratchpadMode === 'code-trace' ? activeCode : null}
+          availableCourses={allCourses}
+          activeCourseMeta={
+            activeView === 'course' && activeCourse
+              ? {
+                  id: activeCourse.id,
+                  code: activeCourse.code,
+                  title: activeCourse.title,
+                  accentHex: activeCourse.accentHex,
+                }
+              : null
+          }
+          savedLibrary={scratchpadLibrary}
+          onSelectSavedPad={(pad) => setLoadedScratchpad({ ...pad })}
+          onDeleteSavedPad={(id) => {
+            setScratchpadLibrary(deleteScratchpadFromLibrary(id));
+            setTrashedScratchpads(loadTrashedScratchpads());
+          }}
+          onExpandToStandalone={() => {
+            setReturnCourseId(activeCourse ? activeCourse.id : null);
+            setActiveView('scratchpad');
+          }}
+          returnCourseLabel={returnCourseObj ? returnCourseObj.code : null}
+          onReturnToCourse={() => {
+            if (returnCourseId) {
+              setActiveCourseId(returnCourseId);
+              setActiveView('course');
+              setScratchPadOpen(true);
+            } else {
+              setActiveView('hub');
+            }
+          }}
+          onOpenMasterNotebook={(filterCourseId) => openNotebook(filterCourseId ?? 'all')}
+          onToggleCalculator={() => setCalculatorOpen((o) => !o)}
+          calculatorOpen={calculatorOpen}
+          onToggleSidebar={handleToggleSidebar}
+          sidebarOpen={sidebarOpen}
+          contextLabel={
+            effectivePadPack && activeMeta && activeView === 'course'
+              ? `${activeMeta.shortTitle} · Tier ${getDifficultyTier(currentSubStreak)}`
+              : effectivePadCourse
+                ? effectivePadCourse.code
+                : undefined
+          }
+          activeNetlist={
+            activeView === 'course' && activePack?.manifest.scratchpadMode === 'circuit'
+              ? activeNetlist
+              : null
+          }
+          activeCode={
+            activeView === 'course' && activePack?.manifest.scratchpadMode === 'code-trace'
+              ? activeCode
+              : null
+          }
           dockMode={scratchPadDock}
           onChangeDockMode={setScratchPadDock}
           dockSizePct={scratchPadSizePct}
@@ -1260,9 +1485,9 @@ function AppContent() {
       </div>
 
       <EngineeringCalculator
-        open={showToolsDock && calculatorOpen}
+        open={(showToolsDock || isStandaloneScratchpad) && calculatorOpen}
         onClose={() => setCalculatorOpen(false)}
-        defaultTab={activePack?.manifest.calculatorDefaultTab ?? 'scientific'}
+        defaultTab={effectivePadPack?.manifest.calculatorDefaultTab ?? 'scientific'}
       />
 
       <FormulaDrawer
@@ -1291,7 +1516,16 @@ function AppContent() {
         trashedScratchpads={trashedScratchpads}
         onLoadScratchpad={(pad) => {
           setLoadedScratchpad({ ...pad });
-          setScratchPadOpen(true);
+          if (activeView === 'course') {
+            setScratchPadOpen(true);
+          } else {
+            setReturnCourseId(null);
+            setActiveView('scratchpad');
+          }
+        }}
+        onOpenMasterNotebook={() => {
+          setSettingsOpen(false);
+          openNotebook('all');
         }}
         onRenameScratchpad={(id, title) => {
           setScratchpadLibrary(renameScratchpadInLibrary(id, title));
@@ -1355,6 +1589,7 @@ function AppContent() {
           const targetCourseId = sectionCompleteModal?.courseId;
           if (targetCourseId) {
             setActiveCourseId(targetCourseId);
+            setActiveView('course');
             setExamZoneOpen(false);
             setActiveModuleByCourse((prev) => ({ ...prev, [targetCourseId]: next.moduleId }));
             setActiveSubjectByCourseModule((prev) => ({

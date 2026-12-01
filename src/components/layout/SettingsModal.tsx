@@ -4,8 +4,10 @@ import {
   Check,
   Download,
   FolderOpen,
+  Notebook,
   Palette,
   PenTool,
+  Pin,
   RefreshCw,
   RotateCcw,
   Tablet,
@@ -20,8 +22,10 @@ import {
   exportScratchpadToJson,
   parseImportedScratchpadJson,
   triggerTextDownload,
+  type EraserMode,
   type PaperPattern,
   type PaperTonePref,
+  type PenStyle,
   type SavedScratchpad,
   type ScratchPagedStyle,
   type ScratchScrollDirection,
@@ -52,6 +56,7 @@ interface SettingsModalProps {
   onPermanentlyDeleteScratchpad: (id: string) => void;
   onEmptyScratchpadTrash: () => void;
   onImportScratchpad: (pad: SavedScratchpad) => void;
+  onOpenMasterNotebook?: () => void;
   onOpenTabletSync: () => void;
   activePack?: CoursePackPlugin | null;
   activeCourseProgress?: Record<string, ModuleProgress>;
@@ -80,6 +85,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onPermanentlyDeleteScratchpad,
   onEmptyScratchpadTrash,
   onImportScratchpad,
+  onOpenMasterNotebook,
   onOpenTabletSync,
   activePack,
   activeCourseProgress,
@@ -318,6 +324,64 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           }
                           className={`px-2.5 py-1 rounded text-[11px] font-bold ${
                             scratchpadPrefs.tonePref === tId
+                              ? 'skewl-accent-bg text-white'
+                              : 'skewl-surface opacity-80'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="skewl-plaque p-3 space-y-2">
+                    <div className="font-bold">Default Pen Tip Style</div>
+                    <div className="flex flex-wrap gap-1">
+                      {(
+                        [
+                          ['fountain', 'Fountain'],
+                          ['ballpoint', 'Ballpoint'],
+                          ['pencil', 'Pencil'],
+                          ['marker', 'Marker'],
+                        ] as Array<[PenStyle, string]>
+                      ).map(([psId, lbl]) => (
+                        <button
+                          key={psId}
+                          type="button"
+                          onClick={() =>
+                            onUpdateScratchpadPrefs({ ...scratchpadPrefs, defaultPenStyle: psId })
+                          }
+                          className={`px-2.5 py-1 rounded text-[11px] font-bold ${
+                            (scratchpadPrefs.defaultPenStyle ?? 'fountain') === psId
+                              ? 'skewl-accent-bg text-white'
+                              : 'skewl-surface opacity-80'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="skewl-plaque p-3 space-y-2">
+                    <div className="font-bold">Default Eraser Mode</div>
+                    <div className="flex flex-wrap gap-1">
+                      {(
+                        [
+                          ['stroke', 'Whole Stroke'],
+                          ['area', 'Pixel Area'],
+                        ] as Array<[EraserMode, string]>
+                      ).map(([emId, lbl]) => (
+                        <button
+                          key={emId}
+                          type="button"
+                          onClick={() =>
+                            onUpdateScratchpadPrefs({ ...scratchpadPrefs, defaultEraserMode: emId })
+                          }
+                          className={`px-2.5 py-1 rounded text-[11px] font-bold ${
+                            (scratchpadPrefs.defaultEraserMode ?? 'stroke') === emId
                               ? 'skewl-accent-bg text-white'
                               : 'skewl-surface opacity-80'
                           }`}
@@ -660,7 +724,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
 
                 {libraryView === 'saved' ? (
-                  <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {onOpenMasterNotebook && (
+                      <button
+                        type="button"
+                        onClick={onOpenMasterNotebook}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 skewl-tactile-btn skewl-accent-bg text-white font-bold"
+                      >
+                        <Notebook className="w-3.5 h-3.5" />
+                        <span>Open Master Notebook</span>
+                      </button>
+                    )}
                     <input
                       ref={fileInputRef}
                       type="file"
@@ -792,17 +866,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             </div>
                           ) : (
                             <>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingId(pad.id);
-                                  setEditingTitle(pad.title);
-                                }}
-                                className="font-display-ghibli font-bold text-sm hover:underline text-left"
-                                title="Click to rename"
-                              >
-                                {pad.title}
-                              </button>
+                              <div className="flex items-center gap-1.5">
+                                {pad.pinned && (
+                                  <Pin className="w-3 h-3 shrink-0" style={{ color: 'var(--accent-gold)' }} />
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingId(pad.id);
+                                    setEditingTitle(pad.title);
+                                  }}
+                                  className="font-display-ghibli font-bold text-sm hover:underline text-left"
+                                  title="Click to rename"
+                                >
+                                  {pad.title}
+                                </button>
+                                <span
+                                  className="px-1.5 py-0.5 rounded border text-[9px] font-mono-eng font-bold"
+                                  style={{ borderColor: 'var(--border-subtle)' }}
+                                >
+                                  {pad.courseCode ?? 'General'}
+                                </span>
+                              </div>
                               <div className="text-[10px] font-mono-eng opacity-70 mt-0.5">
                                 {pad.pages.length} page(s) · {pad.pattern} · {pad.tone} ·{' '}
                                 {new Date(pad.updatedAt).toLocaleDateString()}

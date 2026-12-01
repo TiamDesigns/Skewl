@@ -3,6 +3,8 @@
 interface DesktopMenuEvent {
   action:
     | 'go-home'
+    | 'open-notebook'
+    | 'open-scratchpad'
     | 'open-settings'
     | 'toggle-formulas'
     | 'open-tablet'

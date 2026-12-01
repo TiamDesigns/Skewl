@@ -4,18 +4,21 @@ import {
   drawSmoothStroke,
   getCircuitGroupBounds,
   getComponentLabelPlacement,
-  getTraceStampHalfBox,
+  getTemplateStampHalfBox,
   GRID_SIZE,
-  isTraceStampKind,
+  isTemplateStampKind,
   resolveStrokeColor,
   type CircuitGroupSelection,
   type GroupBounds,
   type PaperPattern,
   type PaperTone,
   type PlacedComponent,
+  type ScratchImageItem,
   type ScratchPageData,
   type ScratchStampKind,
+  type ScratchTextBox,
   type ScratchToolKind,
+  type ScratchToolkitId,
   type ScratchWire,
   type WirePoint,
 } from '../../engine/scratchpadStore';
@@ -346,6 +349,277 @@ export function renderComponentSvgBody(
         </g>
       );
     }
+    case 'xy-axes': {
+      const span = 88;
+      const ticks = [-72, -48, -24, 24, 48, 72];
+      return (
+        <g stroke={strokeColor} fill="none">
+          <g opacity={0.22} strokeWidth={1}>
+            {ticks.map((t) => (
+              <React.Fragment key={t}>
+                <line x1={t} y1={-span + 6} x2={t} y2={span - 6} />
+                <line x1={-span + 6} y1={t} x2={span - 6} y2={t} />
+              </React.Fragment>
+            ))}
+          </g>
+          <g strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+            <line x1={-span} y1={0} x2={span} y2={0} />
+            <polyline points={`${span - 7},-4 ${span},0 ${span - 7},4`} />
+            <line x1={0} y1={span} x2={0} y2={-span} />
+            <polyline points={`-4,${-span + 7} 0,${-span} 4,${-span + 7}`} />
+            {ticks.map((t) => (
+              <React.Fragment key={`tk-${t}`}>
+                <line x1={t} y1={-3.5} x2={t} y2={3.5} />
+                <line x1={-3.5} y1={t} x2={3.5} y2={t} />
+              </React.Fragment>
+            ))}
+          </g>
+          <text
+            x={span - 5}
+            y={12}
+            textAnchor="middle"
+            stroke="none"
+            fill={accentColor}
+            fontSize={10}
+            fontFamily="monospace"
+            fontWeight="bold"
+          >
+            x
+          </text>
+          <text
+            x={10}
+            y={-span + 10}
+            textAnchor="middle"
+            stroke="none"
+            fill={accentColor}
+            fontSize={10}
+            fontFamily="monospace"
+            fontWeight="bold"
+          >
+            y
+          </text>
+        </g>
+      );
+    }
+    case 'quadrant-1': {
+      const ox = -76;
+      const oy = 64;
+      return (
+        <g stroke={strokeColor} fill="none">
+          <g opacity={0.22} strokeWidth={1}>
+            {[1, 2, 3, 4, 5, 6].map((i) => (
+              <React.Fragment key={i}>
+                <line x1={ox + i * 24} y1={oy} x2={ox + i * 24} y2={oy - 132} />
+                <line x1={ox} y1={oy - i * 22} x2={ox + 156} y2={oy - i * 22} />
+              </React.Fragment>
+            ))}
+          </g>
+          <g strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+            <line x1={ox - 8} y1={oy} x2={ox + 162} y2={oy} />
+            <polyline points={`${ox + 155},${oy - 4} ${ox + 162},${oy} ${ox + 155},${oy + 4}`} />
+            <line x1={ox} y1={oy + 8} x2={ox} y2={oy - 138} />
+            <polyline points={`${ox - 4},${oy - 131} ${ox},${oy - 138} ${ox + 4},${oy - 131}`} />
+          </g>
+          <text
+            x={ox - 11}
+            y={oy + 12}
+            stroke="none"
+            fill={accentColor}
+            fontSize={10}
+            fontFamily="monospace"
+            fontWeight="bold"
+          >
+            0
+          </text>
+          <text
+            x={ox + 152}
+            y={oy + 13}
+            stroke="none"
+            fill={accentColor}
+            fontSize={10}
+            fontFamily="monospace"
+            fontWeight="bold"
+          >
+            x
+          </text>
+          <text
+            x={ox - 13}
+            y={oy - 130}
+            stroke="none"
+            fill={accentColor}
+            fontSize={10}
+            fontFamily="monospace"
+            fontWeight="bold"
+          >
+            y
+          </text>
+        </g>
+      );
+    }
+    case 'polar-grid': {
+      const d = Math.round(74 * Math.SQRT1_2);
+      return (
+        <g stroke={strokeColor} fill="none">
+          {[24, 48, 72].map((r) => (
+            <circle key={r} cx={0} cy={0} r={r} strokeWidth={1.2} />
+          ))}
+          <g opacity={0.55} strokeWidth={1.1}>
+            <line x1={-78} y1={0} x2={78} y2={0} />
+            <line x1={0} y1={-78} x2={0} y2={78} />
+            <line x1={-d} y1={-d} x2={d} y2={d} />
+            <line x1={-d} y1={d} x2={d} y2={-d} />
+          </g>
+          <text
+            x={78}
+            y={-6}
+            textAnchor="middle"
+            stroke="none"
+            fill={accentColor}
+            fontSize={9}
+            fontFamily="monospace"
+            fontWeight="bold"
+          >
+            0
+          </text>
+          <text
+            x={11}
+            y={-75}
+            textAnchor="middle"
+            stroke="none"
+            fill={accentColor}
+            fontSize={9}
+            fontFamily="monospace"
+            fontWeight="bold"
+          >
+            π/2
+          </text>
+        </g>
+      );
+    }
+    case 'unit-circle': {
+      const r = 56;
+      return (
+        <g stroke={strokeColor} fill="none" strokeWidth={1.6} strokeLinecap="round">
+          <line x1={-74} y1={0} x2={74} y2={0} />
+          <polyline points="68,-3.5 74,0 68,3.5" strokeLinejoin="round" />
+          <line x1={0} y1={74} x2={0} y2={-74} />
+          <polyline points="-3.5,-68 0,-74 3.5,-68" strokeLinejoin="round" />
+          <circle cx={0} cy={0} r={r} strokeWidth={1.8} />
+          <circle cx={r} cy={0} r={2.8} fill={accentColor} stroke="none" />
+          <circle cx={0} cy={-r} r={2.8} fill={accentColor} stroke="none" />
+          <circle cx={-r} cy={0} r={2.8} fill={accentColor} stroke="none" />
+          <circle cx={0} cy={r} r={2.8} fill={accentColor} stroke="none" />
+          <text
+            x={r + 8}
+            y={-6}
+            textAnchor="middle"
+            stroke="none"
+            fill={accentColor}
+            fontSize={9}
+            fontFamily="monospace"
+            fontWeight="bold"
+          >
+            1
+          </text>
+          <text
+            x={9}
+            y={-r - 6}
+            textAnchor="middle"
+            stroke="none"
+            fill={accentColor}
+            fontSize={9}
+            fontFamily="monospace"
+            fontWeight="bold"
+          >
+            1
+          </text>
+        </g>
+      );
+    }
+    case 'number-line': {
+      const ticks = [-96, -72, -48, -24, 0, 24, 48, 72, 96];
+      return (
+        <g stroke={strokeColor} fill="none" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
+          <line x1={-110} y1={0} x2={110} y2={0} />
+          <polyline points="-103,-4 -110,0 -103,4" />
+          <polyline points="103,-4 110,0 103,4" />
+          {ticks.map((x) => (
+            <line key={x} x1={x} y1={x === 0 ? -7 : -4.5} x2={x} y2={x === 0 ? 7 : 4.5} />
+          ))}
+          <text
+            x={0}
+            y={17}
+            textAnchor="middle"
+            stroke="none"
+            fill={accentColor}
+            fontSize={9}
+            fontFamily="monospace"
+            fontWeight="bold"
+          >
+            0
+          </text>
+        </g>
+      );
+    }
+    case 'matrix-grid': {
+      const bx = 60;
+      const by = 44;
+      return (
+        <g stroke={strokeColor} fill="none" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+          <polyline points={`${-bx + 10},${-by} ${-bx},${-by} ${-bx},${by} ${-bx + 10},${by}`} />
+          <polyline points={`${bx - 10},${-by} ${bx},${-by} ${bx},${by} ${bx - 10},${by}`} />
+          {[-24, 0, 24].map((r) =>
+            [-32, 0, 32].map((c) => (
+              <circle key={`${r}-${c}`} cx={c} cy={r} r={1.8} fill={accentColor} stroke="none" />
+            )),
+          )}
+        </g>
+      );
+    }
+    case 'table-2col': {
+      const w = 168;
+      const h = 120;
+      return (
+        <g stroke={strokeColor} strokeWidth={1.4} fill="none">
+          <rect x={-w / 2} y={-h / 2} width={w} height={h} rx={4} />
+          <line x1={0} y1={-h / 2} x2={0} y2={h / 2} />
+          <line x1={-w / 2} y1={-h / 2 + 26} x2={w / 2} y2={-h / 2 + 26} />
+          {[1, 2, 3].map((row) => (
+            <line
+              key={row}
+              x1={-w / 2}
+              y1={-h / 2 + 26 + row * 23.5}
+              x2={w / 2}
+              y2={-h / 2 + 26 + row * 23.5}
+            />
+          ))}
+          <text
+            x={-w / 4}
+            y={-h / 2 + 16}
+            textAnchor="middle"
+            stroke="none"
+            fill={accentColor}
+            fontSize={10}
+            fontFamily="monospace"
+            fontWeight="bold"
+          >
+            x
+          </text>
+          <text
+            x={w / 4}
+            y={-h / 2 + 16}
+            textAnchor="middle"
+            stroke="none"
+            fill={accentColor}
+            fontSize={10}
+            fontFamily="monospace"
+            fontWeight="bold"
+          >
+            f(x)
+          </text>
+        </g>
+      );
+    }
   }
 }
 
@@ -370,6 +644,7 @@ export interface ScratchPageSurfaceProps {
   showPageHeader: boolean;
   flipAnimClass?: string;
   courseMode?: 'circuit' | 'code-trace';
+  activeToolkit?: ScratchToolkitId;
   draggingStampKind: ScratchStampKind | null;
   draggingCanvasPos: { x: number; y: number } | null;
   activeSnapIndicator: WirePoint | null;
@@ -383,6 +658,9 @@ export interface ScratchPageSurfaceProps {
   visibleSnapNodes: WirePoint[];
   selectedCompId: string | null;
   selectedWireId: string | null;
+  selectedTextBoxId?: string | null;
+  editingTextBoxId?: string | null;
+  selectedImageId?: string | null;
   selectedGroup: CircuitGroupSelection | null;
   marqueeRect?: { minX: number; minY: number; maxX: number; maxY: number } | null;
   eraserDiameter: number;
@@ -416,6 +694,30 @@ export interface ScratchPageSurfaceProps {
     bounds: GroupBounds,
     e: React.PointerEvent<SVGRectElement>,
   ) => void;
+  onTextBoxPointerDown?: (
+    pageIdx: number,
+    tb: ScratchTextBox,
+    e: React.PointerEvent<HTMLDivElement>,
+  ) => void;
+  onTextBoxDoubleClick?: (pageIdx: number, tb: ScratchTextBox) => void;
+  onTextBoxChangeText?: (pageIdx: number, tbId: string, text: string) => void;
+  onTextBoxFinishEdit?: (pageIdx: number, tbId: string) => void;
+  onTextBoxResizePointerDown?: (
+    pageIdx: number,
+    tb: ScratchTextBox,
+    e: React.PointerEvent<HTMLDivElement>,
+  ) => void;
+  onImagePointerDown?: (
+    pageIdx: number,
+    img: ScratchImageItem,
+    e: React.PointerEvent<SVGRectElement>,
+  ) => void;
+  onImageResizePointerDown?: (
+    pageIdx: number,
+    corner: 'nw' | 'ne' | 'sw' | 'se',
+    img: ScratchImageItem,
+    e: React.PointerEvent<SVGRectElement>,
+  ) => void;
 }
 
 export const ScratchPageSurface = memo<ScratchPageSurfaceProps>(
@@ -432,6 +734,7 @@ export const ScratchPageSurface = memo<ScratchPageSurfaceProps>(
     showPageHeader,
     flipAnimClass,
     courseMode = 'circuit',
+    activeToolkit,
     draggingStampKind,
     draggingCanvasPos,
     activeSnapIndicator,
@@ -439,6 +742,9 @@ export const ScratchPageSurface = memo<ScratchPageSurfaceProps>(
     visibleSnapNodes,
     selectedCompId,
     selectedWireId,
+    selectedTextBoxId = null,
+    editingTextBoxId = null,
+    selectedImageId = null,
     selectedGroup,
     marqueeRect = null,
     eraserDiameter,
@@ -454,6 +760,13 @@ export const ScratchPageSurface = memo<ScratchPageSurfaceProps>(
     onComponentPointerDown,
     onGroupPointerDown,
     onGroupResizePointerDown,
+    onTextBoxPointerDown,
+    onTextBoxDoubleClick,
+    onTextBoxChangeText,
+    onTextBoxFinishEdit,
+    onTextBoxResizePointerDown,
+    onImagePointerDown,
+    onImageResizePointerDown,
   }) => {
     const sheetRef = useRef<HTMLDivElement | null>(null);
     const stageRef = useRef<HTMLDivElement | null>(null);
@@ -461,13 +774,24 @@ export const ScratchPageSurface = memo<ScratchPageSurfaceProps>(
     const liveCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const eraserCursorRef = useRef<HTMLDivElement | null>(null);
 
+    const effectiveToolkit: ScratchToolkitId =
+      activeToolkit ?? (courseMode === 'code-trace' ? 'code-trace' : 'circuit');
     const wires: ScratchWire[] = page.wires ?? [];
+    const textBoxes: ScratchTextBox[] = page.textBoxes ?? [];
+    const images: ScratchImageItem[] = page.images ?? [];
     const wireJunctions = useMemo(() => computeWireJunctions(wires), [wires]);
 
     const selectedGroupBounds = useMemo(
       () =>
         isActivePage && selectedGroup
-          ? getCircuitGroupBounds(selectedGroup.compIds, selectedGroup.wireIds, page)
+          ? getCircuitGroupBounds(
+              selectedGroup.compIds,
+              selectedGroup.wireIds,
+              page,
+              selectedGroup.strokeIds ?? [],
+              selectedGroup.textBoxIds ?? [],
+              selectedGroup.imageIds ?? [],
+            )
           : null,
       [isActivePage, selectedGroup, page],
     );
@@ -478,6 +802,14 @@ export const ScratchPageSurface = memo<ScratchPageSurfaceProps>(
     );
     const selectedWireSet = useMemo(
       () => new Set(isActivePage ? selectedGroup?.wireIds ?? [] : []),
+      [isActivePage, selectedGroup],
+    );
+    const selectedTextBoxSet = useMemo(
+      () => new Set(isActivePage ? selectedGroup?.textBoxIds ?? [] : []),
+      [isActivePage, selectedGroup],
+    );
+    const selectedImageSet = useMemo(
+      () => new Set(isActivePage ? selectedGroup?.imageIds ?? [] : []),
       [isActivePage, selectedGroup],
     );
 
@@ -629,6 +961,25 @@ export const ScratchPageSurface = memo<ScratchPageSurfaceProps>(
                 />
               )}
 
+            {/* Layer 0.5: Pasted / Inserted Images (below ink so highlighter & pen annotate cleanly over screenshots) */}
+            {images.map((img) => (
+              <img
+                key={img.id}
+                src={img.dataUrl}
+                alt={img.caption ?? 'Inserted image'}
+                draggable={false}
+                className="pointer-events-none select-none absolute"
+                style={{
+                  left: img.x,
+                  top: img.y,
+                  width: img.width,
+                  height: img.height,
+                  objectFit: 'fill',
+                  borderRadius: 4,
+                }}
+              />
+            ))}
+
             {/* Layer 1: Committed Static Ink Canvas */}
             <canvas
               ref={committedCanvasRef}
@@ -649,7 +1000,9 @@ export const ScratchPageSurface = memo<ScratchPageSurfaceProps>(
                   ? 'cursor-none'
                   : tool === 'select'
                     ? 'cursor-default'
-                    : 'cursor-crosshair'
+                    : tool === 'text'
+                      ? 'cursor-text'
+                      : 'cursor-crosshair'
               }
             />
 
@@ -660,7 +1013,7 @@ export const ScratchPageSurface = memo<ScratchPageSurfaceProps>(
               style={{ touchAction: 'none', backgroundColor: 'transparent' }}
             />
 
-            {/* Layer 3: Placed Grid-Snapped Wires & Circuit Components SVG */}
+            {/* Layer 3: Placed Grid-Snapped Wires, Image Handles & Components SVG */}
             <svg
               onPointerDown={(e) => onSvgBackgroundPointerDown(pageIndex, e)}
               className="absolute inset-0 w-full h-full overflow-visible"
@@ -669,6 +1022,63 @@ export const ScratchPageSurface = memo<ScratchPageSurfaceProps>(
                 touchAction: 'none',
               }}
             >
+              {/* Image Hit Targets & Single-Image Resize Handles */}
+              {images.map((img) => {
+                const isSingleSelected = isActivePage && img.id === selectedImageId;
+                const isGroupSelected = isActivePage && selectedImageSet.has(img.id);
+                return (
+                  <g key={`im-svg-${img.id}`}>
+                    <rect
+                      x={img.x}
+                      y={img.y}
+                      width={img.width}
+                      height={img.height}
+                      fill="transparent"
+                      stroke={isSingleSelected || isGroupSelected ? '#D4A359' : 'none'}
+                      strokeWidth={isSingleSelected || isGroupSelected ? 1.8 : 0}
+                      strokeDasharray={isSingleSelected || isGroupSelected ? '5 3' : undefined}
+                      rx={4}
+                      onPointerDown={
+                        tool === 'select'
+                          ? (e) => {
+                              e.stopPropagation();
+                              onImagePointerDown?.(pageIndex, img, e);
+                            }
+                          : undefined
+                      }
+                      style={{ cursor: tool === 'select' ? 'move' : 'default', touchAction: 'none' }}
+                    />
+                    {isSingleSelected &&
+                      tool === 'select' &&
+                      (
+                        [
+                          ['nw', img.x, img.y, 'nwse-resize'],
+                          ['ne', img.x + img.width, img.y, 'nesw-resize'],
+                          ['sw', img.x, img.y + img.height, 'nesw-resize'],
+                          ['se', img.x + img.width, img.y + img.height, 'nwse-resize'],
+                        ] as const
+                      ).map(([corner, cx, cy, cur]) => (
+                        <rect
+                          key={corner}
+                          x={cx - 6}
+                          y={cy - 6}
+                          width={12}
+                          height={12}
+                          rx={3}
+                          fill="#D4A359"
+                          stroke={isDarkPaper ? '#16120E' : '#FAF8F2'}
+                          strokeWidth={1.6}
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            onImageResizePointerDown?.(pageIndex, corner, img, e);
+                          }}
+                          style={{ cursor: cur, touchAction: 'none' }}
+                        />
+                      ))}
+                  </g>
+                );
+              })}
+
               {/* Routed Wires */}
               {wires.map((wire) => {
                 if (wire.points.length < 2) return null;
@@ -797,18 +1207,21 @@ export const ScratchPageSurface = memo<ScratchPageSurfaceProps>(
                 />
               )}
 
-              {/* Placed Circuit Components */}
+              {/* Placed Circuit & Template Components */}
               {page.components.map((comp) => {
                 const selected =
                   isActivePage && (comp.id === selectedCompId || selectedCompSet.has(comp.id));
                 const isVert = comp.rotation === 90 || comp.rotation === 270;
                 const labelPos = getComponentLabelPlacement(comp.kind, comp.rotation);
-                const traceBox = isTraceStampKind(comp.kind) ? getTraceStampHalfBox(comp.kind) : null;
-                const hitHalfW = traceBox ? (isVert ? traceBox.halfH : traceBox.halfW) : isVert ? 16 : 26;
-                const hitHalfH = traceBox ? (isVert ? traceBox.halfW : traceBox.halfH) : isVert ? 26 : 16;
+                const tplBox = isTemplateStampKind(comp.kind)
+                  ? getTemplateStampHalfBox(comp.kind)
+                  : null;
+                const hitHalfW = tplBox ? (isVert ? tplBox.halfH : tplBox.halfW) : isVert ? 16 : 26;
+                const hitHalfH = tplBox ? (isVert ? tplBox.halfW : tplBox.halfH) : isVert ? 26 : 16;
                 const selHalfW = hitHalfW + 3;
                 const selHalfH = hitHalfH + 3;
-                const plainLabel = courseMode === 'code-trace' || isTraceStampKind(comp.kind);
+                const plainLabel =
+                  effectiveToolkit === 'code-trace' || isTemplateStampKind(comp.kind);
                 return (
                   <g
                     key={comp.id}
@@ -946,6 +1359,136 @@ export const ScratchPageSurface = memo<ScratchPageSurfaceProps>(
               )}
             </svg>
 
+            {/* Layer 3.5: Typed Text Boxes Overlay */}
+            {textBoxes.length > 0 && (
+              <div className="pointer-events-none absolute inset-0">
+                {textBoxes.map((tb) => {
+                  const isEditing = isActivePage && editingTextBoxId === tb.id;
+                  const isSelected =
+                    isActivePage && (selectedTextBoxId === tb.id || selectedTextBoxSet.has(tb.id));
+                  const isInteractive = isEditing || tool === 'select' || tool === 'text';
+                  const isHeading = tb.style === 'heading';
+                  const isCallout = tb.style === 'callout';
+                  const fontSize = isHeading ? Math.max(18, tb.fontSize) : tb.fontSize;
+                  const tbColor = tb.inkId
+                    ? resolveStrokeColor(
+                        { inkId: tb.inkId, color: tb.color ?? compStrokeColor },
+                        tone,
+                      )
+                    : tb.color ?? compStrokeColor;
+
+                  return (
+                    <div
+                      key={tb.id}
+                      onPointerDown={(e) => {
+                        if (!isInteractive) return;
+                        e.stopPropagation();
+                        if (isEditing) return;
+                        if (tool === 'text') {
+                          onTextBoxDoubleClick?.(pageIndex, tb);
+                        } else {
+                          onTextBoxPointerDown?.(pageIndex, tb, e);
+                        }
+                      }}
+                      onDoubleClick={(e) => {
+                        if (!isInteractive) return;
+                        e.stopPropagation();
+                        onTextBoxDoubleClick?.(pageIndex, tb);
+                      }}
+                      style={{
+                        left: tb.x,
+                        top: tb.y,
+                        width: tb.width,
+                        pointerEvents: isInteractive ? 'auto' : 'none',
+                        cursor: isEditing ? 'text' : tool === 'select' ? 'move' : tool === 'text' ? 'text' : 'default',
+                        color: tbColor,
+                        fontSize,
+                        lineHeight: 1.38,
+                        fontWeight: tb.bold || isHeading ? 700 : 400,
+                        fontStyle: tb.italic ? 'italic' : 'normal',
+                        textAlign: tb.align ?? 'left',
+                        backgroundColor: isCallout
+                          ? isDarkPaper
+                            ? 'rgba(234, 179, 84, 0.12)'
+                            : 'rgba(212, 163, 89, 0.14)'
+                          : 'transparent',
+                        borderLeft: isCallout
+                          ? `4px solid ${isDarkPaper ? '#EAB354' : '#B87B1E'}`
+                          : undefined,
+                        padding: isCallout ? '8px 10px' : '2px 4px',
+                        borderRadius: isCallout ? 6 : 4,
+                        outline: isEditing
+                          ? '1.5px solid var(--accent-gold)'
+                          : isSelected
+                            ? '1.5px dashed #D4A359'
+                            : 'none',
+                        outlineOffset: 2,
+                      }}
+                      className="absolute font-sans select-none"
+                    >
+                      {isEditing ? (
+                        <textarea
+                          autoFocus
+                          value={tb.text}
+                          ref={(el) => {
+                            if (el) {
+                              el.style.height = 'auto';
+                              el.style.height = `${el.scrollHeight}px`;
+                            }
+                          }}
+                          onChange={(e) => {
+                            e.currentTarget.style.height = 'auto';
+                            e.currentTarget.style.height = `${e.currentTarget.scrollHeight}px`;
+                            onTextBoxChangeText?.(pageIndex, tb.id, e.target.value);
+                          }}
+                          onBlur={() => onTextBoxFinishEdit?.(pageIndex, tb.id)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              onTextBoxFinishEdit?.(pageIndex, tb.id);
+                            }
+                          }}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          placeholder="Type note..."
+                          rows={1}
+                          style={{
+                            color: tbColor,
+                            fontSize,
+                            lineHeight: 1.38,
+                            fontWeight: tb.bold || isHeading ? 700 : 400,
+                            fontStyle: tb.italic ? 'italic' : 'normal',
+                            textAlign: tb.align ?? 'left',
+                          }}
+                          className="w-full bg-transparent resize-none overflow-hidden focus:outline-none p-0 m-0 select-text"
+                        />
+                      ) : (
+                        <div className="whitespace-pre-wrap break-words min-h-[1.38em]">
+                          {tb.text || <span className="opacity-40 italic">Empty note</span>}
+                        </div>
+                      )}
+
+                      {isSelected && !isEditing && tool === 'select' && (
+                        <div
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            onTextBoxResizePointerDown?.(pageIndex, tb, e);
+                          }}
+                          style={{
+                            touchAction: 'none',
+                            backgroundColor: '#D4A359',
+                            borderColor: isDarkPaper ? '#16120E' : '#FAF8F2',
+                          }}
+                          title="Drag to resize width"
+                          className="absolute -right-2 top-1/2 -translate-y-1/2 w-3 h-5 rounded-sm border cursor-ew-resize shadow"
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
             {/* Direct DOM Eraser Brush Ring (updated via ref.style with zero React re-renders) */}
             <div
               ref={eraserCursorRef}
@@ -967,14 +1510,20 @@ export const ScratchPageSurface = memo<ScratchPageSurfaceProps>(
             {page.strokes.length === 0 &&
               page.components.length === 0 &&
               wires.length === 0 &&
+              textBoxes.length === 0 &&
+              images.length === 0 &&
               pageIndex === 0 && (
                 <div
                   className="pointer-events-none absolute inset-0 flex items-center justify-center px-6 text-center text-xs font-mono-eng opacity-45"
                   style={{ color: isDarkPaper ? '#E6DEC8' : '#2B231D' }}
                 >
-                  {courseMode === 'code-trace'
+                  {effectiveToolkit === 'code-trace'
                     ? `Write trace tables with Pen (hold end to straighten boxes), drag Regs / Stack / Mem / Bit templates, or switch to Trace Tools…`
-                    : `Draw with Pen/Wire (hold stroke end to straighten shapes), hold a node to wire, drag parts onto the ${GRID_SIZE}px grid, or double-tap parts to rotate…`}
+                    : effectiveToolkit === 'circuit'
+                      ? `Draw with Pen/Wire (hold stroke end to straighten shapes), hold a node to wire, drag parts onto the ${GRID_SIZE}px grid, or switch Tools…`
+                      : effectiveToolkit === 'math'
+                        ? `Write derivations with Pen, tap T for typed equations/notes, drag Axes / Unit Circle / Matrix templates, or paste textbook screenshots (Ctrl+V)…`
+                        : `Write with Pen, tap T to type notes, paste textbook screenshots (Ctrl+V), or switch Tools for Circuits, Code & Math…`}
                 </div>
               )}
           </div>

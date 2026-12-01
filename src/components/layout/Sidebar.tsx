@@ -7,6 +7,8 @@ import {
   Compass,
   Flame,
   Home,
+  Notebook,
+  NotebookPen,
   PanelLeftClose,
   ScrollText,
   Settings,
@@ -27,6 +29,10 @@ interface SidebarProps {
   courses: CourseDefinition[];
   installedPacks: Record<string, CoursePackPlugin>;
   activeCourseId: string | 'hub';
+  activeView?: 'hub' | 'course' | 'notebook' | 'scratchpad';
+  noteCount?: number;
+  onOpenNotebook?: () => void;
+  onOpenStandaloneScratchpad?: () => void;
   onSelectCourse: (courseId: string | 'hub') => void;
   activeModuleId: string;
   onSelectModule: (courseId: string, moduleId: string) => void;
@@ -46,6 +52,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   courses,
   installedPacks,
   activeCourseId,
+  activeView,
+  noteCount = 0,
+  onOpenNotebook,
+  onOpenStandaloneScratchpad,
   onSelectCourse,
   activeModuleId,
   onSelectModule,
@@ -60,6 +70,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenExamZone,
   onOpenSettings,
 }) => {
+  const isHomeActive = activeView ? activeView === 'hub' : activeCourseId === 'hub';
   const activeCourse = courses.find((c) => c.id === activeCourseId) ?? null;
   const activePack = activeCourseId !== 'hub' ? installedPacks[activeCourseId] ?? null : null;
   const activeProgress = activePack ? courseProgressMap[activePack.id] ?? {} : {};
@@ -254,7 +265,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onCloseMobile();
             }}
             style={
-              activeCourseId === 'hub'
+              isHomeActive
                 ? {
                     backgroundColor: 'var(--bg-surface-soft)',
                     borderColor: 'var(--accent-gold)',
@@ -264,7 +275,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 : { borderColor: 'var(--border-color)' }
             }
             className={`w-full flex items-center justify-between px-3 py-2 rounded-lg border-[1.5px] text-xs font-bold transition-colors ${
-              activeCourseId === 'hub' ? '' : 'skewl-surface-soft opacity-85 hover:opacity-100'
+              isHomeActive ? '' : 'skewl-surface-soft opacity-85 hover:opacity-100'
             }`}
           >
             <span className="inline-flex items-center gap-2">
@@ -276,10 +287,72 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </span>
           </button>
 
+          {onOpenNotebook && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenNotebook();
+                onCloseMobile();
+              }}
+              style={
+                activeView === 'notebook'
+                  ? {
+                      backgroundColor: 'var(--bg-surface-soft)',
+                      borderColor: 'var(--accent-gold)',
+                      color: 'var(--accent-gold)',
+                      boxShadow: '0 2px 0 var(--tactile-shadow)',
+                    }
+                  : { borderColor: 'var(--border-color)' }
+              }
+              className={`w-full flex items-center justify-between px-3 py-2 rounded-lg border-[1.5px] text-xs font-bold transition-colors ${
+                activeView === 'notebook' ? '' : 'skewl-surface-soft opacity-85 hover:opacity-100'
+              }`}
+            >
+              <span className="inline-flex items-center gap-2">
+                <Notebook className="w-3.5 h-3.5" />
+                <span>Master Notebook</span>
+              </span>
+              <span className="font-mono-eng tabular-nums text-[10px] px-1.5 py-0.5 rounded-[5px] border skewl-surface">
+                {noteCount}
+              </span>
+            </button>
+          )}
+
+          {onOpenStandaloneScratchpad && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenStandaloneScratchpad();
+                onCloseMobile();
+              }}
+              style={
+                activeView === 'scratchpad'
+                  ? {
+                      backgroundColor: 'var(--bg-surface-soft)',
+                      borderColor: 'var(--accent-gold)',
+                      color: 'var(--accent-gold)',
+                      boxShadow: '0 2px 0 var(--tactile-shadow)',
+                    }
+                  : { borderColor: 'var(--border-color)' }
+              }
+              className={`w-full flex items-center justify-between px-3 py-2 rounded-lg border-[1.5px] text-xs font-bold transition-colors ${
+                activeView === 'scratchpad' ? '' : 'skewl-surface-soft opacity-85 hover:opacity-100'
+              }`}
+            >
+              <span className="inline-flex items-center gap-2">
+                <NotebookPen className="w-3.5 h-3.5" />
+                <span>Scratchpad</span>
+              </span>
+              <span className="font-mono-eng text-[10px] px-1.5 py-0.5 rounded-[5px] border skewl-surface opacity-80">
+                Notes
+              </span>
+            </button>
+          )}
+
           {courses.length > 0 && (
             <div className="space-y-1 max-h-28 overflow-y-auto">
               {courses.map((c) => {
-                const selected = activeCourseId === c.id;
+                const selected = (activeView ? activeView === 'course' : true) && activeCourseId === c.id;
                 return (
                   <button
                     key={c.id}

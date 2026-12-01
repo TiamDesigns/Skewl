@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  BookMarked,
+  ArrowLeft,
   BookOpen,
+  Calculator,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -13,43 +14,53 @@ import {
   Download,
   Eraser,
   FileJson,
+  Folder,
   GripHorizontal,
   Hand,
   Highlighter,
+  ImagePlus,
+  Maximize2,
   Moon,
   MoreHorizontal,
   MousePointer2,
+  Notebook,
   Palette,
   PanelBottom,
   PanelLeft,
   PanelRight,
   PenTool,
   PictureInPicture2,
+  Pin,
+  PinOff,
   Plus,
   Redo2,
   RotateCcw,
   RotateCw,
   Save,
   ScrollText,
+  Search,
   Shapes,
+  Sigma,
   SlidersHorizontal,
   Sun,
   Trash2,
+  Type,
   Undo2,
   Waypoints,
   X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import type { CourseDefinition } from '../../courses/registry';
 import { recognizeAndStraightenStroke } from '../../engine/shapeRecognizer';
 import {
   ALL_SCRATCH_STAMP_META,
   buildScratchpadClipboardPayload,
   CIRCUIT_STAMP_META,
-  TRACE_STAMP_META,
-  isTraceStampKind,
   collectSnapTargets,
+  compressImageToDataUrl,
   convertNetlistToScratchPage,
+  createStrokeId,
   DARK_INKS,
   deleteCircuitGroup,
   doesStrokeIntersectComponent,
@@ -57,35 +68,48 @@ import {
   drawIncrementalPenSegment,
   drawSmoothStroke,
   duplicateCircuitGroup,
+  ensureStrokeIds,
+  eraseStrokesAtPoints,
   exportPageToPng,
   exportScratchpadToJson,
+  extractScratchpadSearchText,
   findComponentAtPoint,
   findItemsInMarqueeRect,
   findNearestSnapPoint,
+  findStrokeAtPoint,
   getCircuitGroupBounds,
   GRID_SIZE,
+  inferDefaultToolkit,
+  isScratchpadEmpty,
+  isTemplateStampKind,
   LIGHT_INKS,
+  MATH_STAMP_META,
   PAGE_HEIGHT,
   PAGE_WIDTH,
   parseScratchpadClipboard,
   pasteScratchpadClipboard,
+  recolorSelectedStrokes,
   resizeCircuitGroup,
   resolveConnectedCircuitLabels,
   resolveLabelsAfterWireAdded,
   routeOrthogonalWire,
-  saveScratchpadToLibrary,
+  saveScratchpadToLibrarySafe,
   SCRATCHPAD_CLIPBOARD_MIME,
   serializeScratchpadClipboard,
   snapComponentPosition,
   snapToGrid,
+  TRACE_STAMP_META,
   translateCircuitGroup,
   triggerTextDownload,
   type CircuitGroupSelection,
+  type EraserMode,
   type GroupBounds,
   type PaperPattern,
   type PaperTone,
+  type PenStyle,
   type PlacedComponent,
   type SavedScratchpad,
+  type ScratchImageItem,
   type ScratchpadClipboardPayload,
   type ScratchPadDock,
   type ScratchPagedStyle,
@@ -94,7 +118,9 @@ import {
   type ScratchScrollDirection,
   type ScratchScrollMode,
   type ScratchStampKind,
+  type ScratchTextBox,
   type ScratchToolKind,
+  type ScratchToolkitId,
   type ScratchWire,
   type Stroke,
   type StrokePoint,
@@ -116,6 +142,21 @@ interface ScratchPadProps {
   appThemeMode: 'dark' | 'light';
   contextLabel?: string;
   courseMode?: 'circuit' | 'code-trace';
+  displayMode?: 'docked' | 'standalone';
+  defaultToolkit?: ScratchToolkitId;
+  availableCourses?: CourseDefinition[];
+  activeCourseMeta?: { id: string | null; code?: string; title?: string; accentHex?: string } | null;
+  savedLibrary?: SavedScratchpad[];
+  onSelectSavedPad?: (pad: SavedScratchpad) => void;
+  onDeleteSavedPad?: (id: string) => void;
+  onExpandToStandalone?: () => void;
+  returnCourseLabel?: string | null;
+  onReturnToCourse?: () => void;
+  onOpenMasterNotebook?: (filterCourseId?: string | null) => void;
+  onToggleCalculator?: () => void;
+  calculatorOpen?: boolean;
+  onToggleSidebar?: () => void;
+  sidebarOpen?: boolean;
   activeNetlist?: CircuitNetlist | null;
   activeCode?: ActiveCodeContextData | null;
   dockMode: ScratchPadDock;
@@ -133,6 +174,7 @@ const WIDTH_PRESETS: Array<{ label: string; width: number }> = [
   { label: 'Fine', width: 2 },
   { label: 'Med', width: 3.5 },
   { label: 'Bold', width: 6 },
+  { label: 'Thick', width: 10 },
 ];
 
 type HudKind =
@@ -141,6 +183,7 @@ type HudKind =
   | 'eraser'
   | 'select'
   | 'highlighter'
+  | 'text'
   | 'rotate'
   | 'shape'
   | 'undo'
@@ -208,6 +251,14 @@ function computePageLogicalDimensions(
       if (pt.y + 24 > maxY) maxY = pt.y + 24;
     }
   }
+  for (const tb of page.textBoxes ?? []) {
+    if (tb.x + tb.width + 24 > maxX) maxX = tb.x + tb.width + 24;
+    if (tb.y + 96 > maxY) maxY = tb.y + 96;
+  }
+  for (const im of page.images ?? []) {
+    if (im.x + im.width + 24 > maxX) maxX = im.x + im.width + 24;
+    if (im.y + im.height + 24 > maxY) maxY = im.y + im.height + 24;
+  }
 
   if (scrollMode === 'infinite') {
     if (scrollDirection === 'horizontal') {
@@ -237,6 +288,21 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
   appThemeMode,
   contextLabel,
   courseMode = 'circuit',
+  displayMode = 'docked',
+  defaultToolkit,
+  availableCourses = [],
+  activeCourseMeta = null,
+  savedLibrary = [],
+  onSelectSavedPad,
+  onDeleteSavedPad,
+  onExpandToStandalone,
+  returnCourseLabel,
+  onReturnToCourse,
+  onOpenMasterNotebook,
+  onToggleCalculator,
+  calculatorOpen = false,
+  onToggleSidebar,
+  sidebarOpen = true,
   activeNetlist,
   activeCode = null,
   dockMode,
@@ -251,6 +317,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
 }) => {
   const scratchpadRootRef = useRef<HTMLElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
   const pageElementsRef = useRef<Map<number, PageSurfaceElements>>(new Map());
   const lastClipboardOpRef = useRef<{ op: 'copy' | 'cut' | 'paste'; time: number }>({
     op: 'copy',
@@ -286,6 +353,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
   const statusToastTimerRef = useRef<number | null>(null);
   const toolHudTimerRef = useRef<number | null>(null);
   const flipTimerRef = useRef<number | null>(null);
+  const autoSaveTimerRef = useRef<number | null>(null);
   const wheelFlipCooldownRef = useRef(0);
 
   const nodeHoldTimerRef = useRef<number | null>(null);
@@ -346,26 +414,46 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
   const zoomAnimRafRef = useRef<number | null>(null);
   const wheelSnapTimerRef = useRef<number | null>(null);
 
+  const resolvedInitialToolkit: ScratchToolkitId =
+    defaultToolkit ?? (courseMode === 'code-trace' ? 'code-trace' : 'circuit');
+
   const [padId, setPadId] = useState<string>(() => `pad-${Date.now()}`);
-  const [padTitle, setPadTitle] = useState<string>('Workshop Notes');
+  const [padTitle, setPadTitle] = useState<string>('Untitled Note');
+  const [padCreatedAt, setPadCreatedAt] = useState<number>(() => Date.now());
+  const [padCourseId, setPadCourseId] = useState<string | null>(() => activeCourseMeta?.id ?? null);
+  const [padPinned, setPadPinned] = useState<boolean>(false);
   const [pages, setPages] = useState<ScratchPageData[]>([
-    { strokes: [], components: [], wires: [] },
+    { strokes: [], components: [], wires: [], textBoxes: [], images: [] },
   ]);
   const [undoStacks, setUndoStacks] = useState<ScratchPageData[][]>([[]]);
   const [redoStacks, setRedoStacks] = useState<ScratchPageData[][]>([[]]);
   const [pageIdx, setPageIdx] = useState(0);
 
+  const [activeToolkit, setActiveToolkit] = useState<ScratchToolkitId>(resolvedInitialToolkit);
   const [tool, setTool] = useState<ScratchToolKind>('pen');
+  const [penStyle, setPenStyle] = useState<PenStyle>(() => prefs.defaultPenStyle ?? 'fountain');
+  const [eraserMode, setEraserMode] = useState<EraserMode>(() => prefs.defaultEraserMode ?? 'stroke');
   const [codeViewMode, setCodeViewMode] = useState<'workbench' | 'split' | 'ink'>('split');
-  const activeStampMeta = useMemo(
-    () => (courseMode === 'code-trace' ? TRACE_STAMP_META : CIRCUIT_STAMP_META),
-    [courseMode],
-  );
+
+  const activeStampMeta = useMemo(() => {
+    switch (activeToolkit) {
+      case 'circuit':
+        return CIRCUIT_STAMP_META;
+      case 'code-trace':
+        return TRACE_STAMP_META;
+      case 'math':
+        return MATH_STAMP_META;
+      default:
+        return [];
+    }
+  }, [activeToolkit]);
+
   useEffect(() => {
-    if (courseMode === 'code-trace' && tool === 'wire') {
+    if (activeToolkit !== 'circuit' && tool === 'wire') {
       setTool('pen');
     }
-  }, [courseMode, tool]);
+  }, [activeToolkit, tool]);
+
   const [pattern, setPattern] = useState<PaperPattern>(() => prefs.defaultPattern);
   const [tone, setTone] = useState<PaperTone>(() =>
     prefs.tonePref === 'auto' ? appThemeMode : prefs.tonePref,
@@ -396,9 +484,14 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
   const [infiniteExtraY, setInfiniteExtraY] = useState(0);
 
   const [stampsOpen, setStampsOpen] = useState(true);
-  const [openMenu, setOpenMenu] = useState<'style' | 'paper' | 'pages' | 'more' | null>(null);
+  const [openMenu, setOpenMenu] = useState<'style' | 'tools' | 'paper' | 'pages' | 'more' | null>(
+    null,
+  );
   const [selectedCompId, setSelectedCompId] = useState<string | null>(null);
   const [selectedWireId, setSelectedWireId] = useState<string | null>(null);
+  const [selectedTextBoxId, setSelectedTextBoxId] = useState<string | null>(null);
+  const [editingTextBoxId, setEditingTextBoxId] = useState<string | null>(null);
+  const [selectedImageId, setSelectedImageId] = useState<string | null>(null);
   const [selectedGroup, setSelectedGroup] = useState<CircuitGroupSelection | null>(null);
   const [marqueeDrag, setMarqueeDrag] = useState<{
     pageIdx: number;
@@ -408,11 +501,24 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
     maxY: number;
   } | null>(null);
   const [justSaved, setJustSaved] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [statusToast, setStatusToast] = useState<string | null>(null);
   const [toolHud, setToolHud] = useState<{ seq: number; kind: HudKind; label: string } | null>(
     null,
   );
   const toolHudSeqRef = useRef(0);
+
+  const [quickNotesOpen, setQuickNotesOpen] = useState<boolean>(
+    () => typeof window !== 'undefined' && window.innerWidth >= 1024,
+  );
+  const [quickNotesSearch, setQuickNotesSearch] = useState('');
+  const [quickNotesCourseFilter, setQuickNotesCourseFilter] = useState<'all' | 'current'>('all');
+
+  const editSeqRef = useRef(0);
+  const savedSeqRef = useRef(0);
+  const skipNextDirtyRef = useRef(true);
+  const [dirtyTick, setDirtyTick] = useState(0);
+  const textEditUndoPushedRef = useRef<string | null>(null);
 
   const [deletedPageUndo, setDeletedPageUndo] = useState<{
     page: ScratchPageData;
@@ -458,6 +564,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
       if (statusToastTimerRef.current !== null) window.clearTimeout(statusToastTimerRef.current);
       if (toolHudTimerRef.current !== null) window.clearTimeout(toolHudTimerRef.current);
       if (flipTimerRef.current !== null) window.clearTimeout(flipTimerRef.current);
+      if (autoSaveTimerRef.current !== null) window.clearTimeout(autoSaveTimerRef.current);
       if (nodeHoldTimerRef.current !== null) window.clearTimeout(nodeHoldTimerRef.current);
       if (shapeHoldTimerRef.current !== null) window.clearTimeout(shapeHoldTimerRef.current);
       if (wheelSnapTimerRef.current !== null) window.clearTimeout(wheelSnapTimerRef.current);
@@ -502,28 +609,62 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
 
   useEffect(() => {
     if (!loadedPad) return;
+    skipNextDirtyRef.current = true;
+    editSeqRef.current = 0;
+    savedSeqRef.current = 0;
+    setSaveStatus('idle');
     setPadId(loadedPad.id);
     setPadTitle(loadedPad.title);
+    setPadCreatedAt(loadedPad.createdAt ?? loadedPad.updatedAt ?? Date.now());
+    setPadCourseId(loadedPad.courseId ?? null);
+    setPadPinned(Boolean(loadedPad.pinned));
+    setActiveToolkit(inferDefaultToolkit(loadedPad));
     setPattern(loadedPad.pattern);
     setTone(loadedPad.tone);
     setManualToneSession(true);
-    const normalizedPages =
+    const normalizedPages: ScratchPageData[] =
       loadedPad.pages.length > 0
         ? loadedPad.pages.map((pg) => ({
-            strokes: pg.strokes ?? [],
+            strokes: ensureStrokeIds(pg.strokes ?? []),
             components: pg.components ?? [],
             wires: pg.wires ?? [],
+            textBoxes: pg.textBoxes ?? [],
+            images: pg.images ?? [],
           }))
-        : [{ strokes: [], components: [], wires: [] }];
+        : [{ strokes: [], components: [], wires: [], textBoxes: [], images: [] }];
     setPages(normalizedPages);
     setUndoStacks(normalizedPages.map(() => []));
     setRedoStacks(normalizedPages.map(() => []));
     setPageIdx(0);
     setSelectedCompId(null);
     setSelectedWireId(null);
+    setSelectedTextBoxId(null);
+    setEditingTextBoxId(null);
+    setSelectedImageId(null);
     setSelectedGroup(null);
     setDeletedPageUndo(null);
   }, [loadedPad]);
+
+  const activeCourseMetaId = activeCourseMeta?.id ?? null;
+  useEffect(() => {
+    if (loadedPad) return;
+    if (editSeqRef.current !== savedSeqRef.current) return;
+    if (!isScratchpadEmpty({ pages })) return;
+    if (savedLibrary.some((p) => p.id === padId)) return;
+    skipNextDirtyRef.current = true;
+    setPadCourseId(activeCourseMetaId);
+    setActiveToolkit(defaultToolkit ?? (courseMode === 'code-trace' ? 'code-trace' : 'circuit'));
+  }, [activeCourseMetaId, defaultToolkit, courseMode, loadedPad, pages, padId, savedLibrary]);
+
+  useEffect(() => {
+    if (skipNextDirtyRef.current) {
+      skipNextDirtyRef.current = false;
+      return;
+    }
+    editSeqRef.current += 1;
+    setSaveStatus('saving');
+    setDirtyTick((t) => t + 1);
+  }, [pages, padTitle, pattern, tone, padCourseId, padPinned, activeToolkit]);
 
   const registerPageElements = useCallback(
     (idx: number, els: PageSurfaceElements | null) => {
@@ -547,7 +688,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
     const observer = new ResizeObserver(updateSize);
     observer.observe(vp);
     return () => observer.disconnect();
-  }, [open, dockMode, dockSizePct, floatRect.w, floatRect.h]);
+  }, [open, displayMode, quickNotesOpen, dockMode, dockSizePct, floatRect.w, floatRect.h]);
 
   // Lock focal point during zoom changes cleanly in the same commit frame
   useLayoutEffect(() => {
@@ -852,6 +993,9 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
     setPages((p) => p.map((pg, i) => (i === pageIdx ? prevSnapshot : pg)));
     setSelectedCompId(null);
     setSelectedWireId(null);
+    setSelectedTextBoxId(null);
+    setEditingTextBoxId(null);
+    setSelectedImageId(null);
     setSelectedGroup(null);
   }, [currentUndo, currentPage, pageIdx]);
 
@@ -864,36 +1008,109 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
     setPages((p) => p.map((pg, i) => (i === pageIdx ? nextSnapshot : pg)));
     setSelectedCompId(null);
     setSelectedWireId(null);
+    setSelectedTextBoxId(null);
+    setEditingTextBoxId(null);
+    setSelectedImageId(null);
     setSelectedGroup(null);
   }, [currentRedo, currentPage, pageIdx]);
 
-  const getSelectedIds = (): { compIds: string[]; wireIds: string[] } | null => {
-    if (selectedGroup && (selectedGroup.compIds.length > 0 || selectedGroup.wireIds.length > 0)) {
-      return { compIds: selectedGroup.compIds, wireIds: selectedGroup.wireIds };
+  const getSelectedIds = (): {
+    compIds: string[];
+    wireIds: string[];
+    strokeIds: string[];
+    textBoxIds: string[];
+    imageIds: string[];
+  } | null => {
+    if (
+      selectedGroup &&
+      (selectedGroup.compIds.length > 0 ||
+        selectedGroup.wireIds.length > 0 ||
+        (selectedGroup.strokeIds?.length ?? 0) > 0 ||
+        (selectedGroup.textBoxIds?.length ?? 0) > 0 ||
+        (selectedGroup.imageIds?.length ?? 0) > 0)
+    ) {
+      return {
+        compIds: selectedGroup.compIds,
+        wireIds: selectedGroup.wireIds,
+        strokeIds: selectedGroup.strokeIds ?? [],
+        textBoxIds: selectedGroup.textBoxIds ?? [],
+        imageIds: selectedGroup.imageIds ?? [],
+      };
     }
     if (selectedCompId && currentPage.components.some((c) => c.id === selectedCompId)) {
-      return { compIds: [selectedCompId], wireIds: [] };
+      return {
+        compIds: [selectedCompId],
+        wireIds: [],
+        strokeIds: [],
+        textBoxIds: [],
+        imageIds: [],
+      };
     }
     if (selectedWireId && currentWires.some((w) => w.id === selectedWireId)) {
-      return { compIds: [], wireIds: [selectedWireId] };
+      return {
+        compIds: [],
+        wireIds: [selectedWireId],
+        strokeIds: [],
+        textBoxIds: [],
+        imageIds: [],
+      };
+    }
+    if (
+      selectedTextBoxId &&
+      (currentPage.textBoxes ?? []).some((tb) => tb.id === selectedTextBoxId)
+    ) {
+      return {
+        compIds: [],
+        wireIds: [],
+        strokeIds: [],
+        textBoxIds: [selectedTextBoxId],
+        imageIds: [],
+      };
+    }
+    if (selectedImageId && (currentPage.images ?? []).some((im) => im.id === selectedImageId)) {
+      return {
+        compIds: [],
+        wireIds: [],
+        strokeIds: [],
+        textBoxIds: [],
+        imageIds: [selectedImageId],
+      };
     }
     return null;
+  };
+
+  const clearAllSelections = () => {
+    setSelectedCompId(null);
+    setSelectedWireId(null);
+    setSelectedTextBoxId(null);
+    setEditingTextBoxId(null);
+    setSelectedImageId(null);
+    setSelectedGroup(null);
   };
 
   const handleDeleteSelection = (): boolean => {
     const sel = getSelectedIds();
     if (!sel) return false;
-    pushPageSnapshot((pg) => deleteCircuitGroup(pg, sel.compIds, sel.wireIds));
-    const total = sel.compIds.length + sel.wireIds.length;
+    pushPageSnapshot((pg) =>
+      deleteCircuitGroup(pg, sel.compIds, sel.wireIds, sel.strokeIds, sel.textBoxIds, sel.imageIds),
+    );
+    const total =
+      sel.compIds.length +
+      sel.wireIds.length +
+      sel.strokeIds.length +
+      sel.textBoxIds.length +
+      sel.imageIds.length;
     const label =
       selectedGroup || total > 1
         ? 'selection'
         : sel.compIds.length === 1
           ? 'component'
-          : 'wire';
-    setSelectedCompId(null);
-    setSelectedWireId(null);
-    setSelectedGroup(null);
+          : sel.wireIds.length === 1
+            ? 'wire'
+            : sel.textBoxIds.length === 1
+              ? 'text box'
+              : 'image';
+    clearAllSelections();
     showNotice(`Deleted ${label}`);
     return true;
   };
@@ -901,7 +1118,14 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
   const handleCopySelection = (clipboardData?: DataTransfer | null): boolean => {
     const sel = getSelectedIds();
     if (!sel) return false;
-    const payload = buildScratchpadClipboardPayload(currentPage, sel.compIds, sel.wireIds);
+    const payload = buildScratchpadClipboardPayload(
+      currentPage,
+      sel.compIds,
+      sel.wireIds,
+      sel.strokeIds,
+      sel.textBoxIds,
+      sel.imageIds,
+    );
     if (!payload) return false;
 
     memoryScratchpadClipboard = {
@@ -923,19 +1147,27 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
       navigator.clipboard?.writeText(serialized).catch(() => {});
     }
 
-    const total = payload.components.length + payload.wires.length;
-    showNotice(
-      total === 1
-        ? `Copied ${payload.components.length === 1 ? 'component' : 'wire'}`
-        : `Copied ${total} items`,
-    );
+    const total =
+      payload.components.length +
+      payload.wires.length +
+      (payload.strokes?.length ?? 0) +
+      (payload.textBoxes?.length ?? 0) +
+      (payload.images?.length ?? 0);
+    showNotice(total === 1 ? 'Copied item' : `Copied ${total} items`);
     return true;
   };
 
   const handleCutSelection = (clipboardData?: DataTransfer | null): boolean => {
     const sel = getSelectedIds();
     if (!sel) return false;
-    const payload = buildScratchpadClipboardPayload(currentPage, sel.compIds, sel.wireIds);
+    const payload = buildScratchpadClipboardPayload(
+      currentPage,
+      sel.compIds,
+      sel.wireIds,
+      sel.strokeIds,
+      sel.textBoxIds,
+      sel.imageIds,
+    );
     if (!payload) return false;
 
     memoryScratchpadClipboard = {
@@ -957,17 +1189,18 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
       navigator.clipboard?.writeText(serialized).catch(() => {});
     }
 
-    pushPageSnapshot((pg) => deleteCircuitGroup(pg, sel.compIds, sel.wireIds));
-    setSelectedCompId(null);
-    setSelectedWireId(null);
-    setSelectedGroup(null);
-
-    const total = payload.components.length + payload.wires.length;
-    showNotice(
-      total === 1
-        ? `Cut ${payload.components.length === 1 ? 'component' : 'wire'}`
-        : `Cut ${total} items`,
+    pushPageSnapshot((pg) =>
+      deleteCircuitGroup(pg, sel.compIds, sel.wireIds, sel.strokeIds, sel.textBoxIds, sel.imageIds),
     );
+    clearAllSelections();
+
+    const total =
+      payload.components.length +
+      payload.wires.length +
+      (payload.strokes?.length ?? 0) +
+      (payload.textBoxes?.length ?? 0) +
+      (payload.images?.length ?? 0);
+    showNotice(total === 1 ? 'Cut item' : `Cut ${total} items`);
     return true;
   };
 
@@ -989,7 +1222,13 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
       if (
         JSON.stringify(payload.components) ===
           JSON.stringify(memoryScratchpadClipboard.payload.components) &&
-        JSON.stringify(payload.wires) === JSON.stringify(memoryScratchpadClipboard.payload.wires)
+        JSON.stringify(payload.wires) === JSON.stringify(memoryScratchpadClipboard.payload.wires) &&
+        JSON.stringify(payload.strokes ?? []) ===
+          JSON.stringify(memoryScratchpadClipboard.payload.strokes ?? []) &&
+        JSON.stringify(payload.textBoxes ?? []) ===
+          JSON.stringify(memoryScratchpadClipboard.payload.textBoxes ?? []) &&
+        JSON.stringify(payload.images ?? []) ===
+          JSON.stringify(memoryScratchpadClipboard.payload.images ?? [])
       ) {
         fromMemoryMatch = true;
       }
@@ -1022,31 +1261,76 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
 
     pushPageSnapshot(() => pasted.nextPage);
     setTool('select');
-    if (pasted.newCompIds.length === 1 && pasted.newWireIds.length === 0) {
+    clearAllSelections();
+    const total =
+      pasted.newCompIds.length +
+      pasted.newWireIds.length +
+      pasted.newStrokeIds.length +
+      pasted.newTextBoxIds.length +
+      pasted.newImageIds.length;
+    if (total === 1 && pasted.newCompIds.length === 1) {
       setSelectedCompId(pasted.newCompIds[0]);
-      setSelectedWireId(null);
-      setSelectedGroup(null);
-    } else if (pasted.newCompIds.length === 0 && pasted.newWireIds.length === 1) {
-      setSelectedCompId(null);
+    } else if (total === 1 && pasted.newWireIds.length === 1) {
       setSelectedWireId(pasted.newWireIds[0]);
-      setSelectedGroup(null);
+    } else if (total === 1 && pasted.newTextBoxIds.length === 1) {
+      setSelectedTextBoxId(pasted.newTextBoxIds[0]);
+    } else if (total === 1 && pasted.newImageIds.length === 1) {
+      setSelectedImageId(pasted.newImageIds[0]);
     } else {
-      setSelectedCompId(null);
-      setSelectedWireId(null);
       setSelectedGroup({
         compIds: pasted.newCompIds,
         wireIds: pasted.newWireIds,
-        bounds: getCircuitGroupBounds(pasted.newCompIds, pasted.newWireIds, pasted.nextPage),
+        strokeIds: pasted.newStrokeIds,
+        textBoxIds: pasted.newTextBoxIds,
+        imageIds: pasted.newImageIds,
+        bounds: getCircuitGroupBounds(
+          pasted.newCompIds,
+          pasted.newWireIds,
+          pasted.nextPage,
+          pasted.newStrokeIds,
+          pasted.newTextBoxIds,
+          pasted.newImageIds,
+        ),
       });
     }
 
-    const total = pasted.newCompIds.length + pasted.newWireIds.length;
-    showNotice(
-      total === 1
-        ? `Pasted ${pasted.newCompIds.length === 1 ? 'component' : 'wire'}`
-        : `Pasted ${total} items`,
-    );
+    showNotice(total === 1 ? 'Pasted item' : `Pasted ${total} items`);
     return true;
+  };
+
+  const handleInsertImageBlob = async (blob: Blob, targetPageIdx = pageIdx) => {
+    try {
+      const { dataUrl, width, height } = await compressImageToDataUrl(blob, 1200, 0.82);
+      const dim = pageDims[targetPageIdx] ?? { logicalW: PAGE_WIDTH, logicalH: PAGE_HEIGHT };
+      const maxW = Math.min(dim.logicalW - 72, 480);
+      const maxH = Math.min(dim.logicalH - 72, 420);
+      const fit = Math.min(1, maxW / Math.max(1, width), maxH / Math.max(1, height));
+      const dispW = Math.max(64, Math.round(width * fit));
+      const dispH = Math.max(64, Math.round(height * fit));
+      const pg = pages[targetPageIdx] ?? currentPage;
+      const stagger = ((pg.images?.length ?? 0) % 4) * 24;
+      const x = Math.max(24, Math.min(dim.logicalW - dispW - 24, Math.round((dim.logicalW - dispW) / 2) + stagger));
+      const y = Math.max(24, Math.min(dim.logicalH - dispH - 24, 48 + stagger));
+      const newImg: ScratchImageItem = {
+        id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        x,
+        y,
+        width: dispW,
+        height: dispH,
+        dataUrl,
+      };
+      pushPageSnapshotFor(targetPageIdx, (pageItem) => ({
+        ...pageItem,
+        images: [...(pageItem.images ?? []), newImg],
+      }));
+      setPageIdx(targetPageIdx);
+      clearAllSelections();
+      setSelectedImageId(newImg.id);
+      setTool('select');
+      showNotice('Inserted image (drag corners to resize)');
+    } catch {
+      showNotice('Could not read image');
+    }
   };
 
   const keyboardActionsRef = useRef({
@@ -1058,12 +1342,13 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
     copySelection: (_cd?: DataTransfer | null) => false as boolean,
     cutSelection: (_cd?: DataTransfer | null) => false as boolean,
     pasteClipboard: (_cd?: DataTransfer | null) => false as boolean,
+    insertImageBlob: (_blob: Blob) => {},
     undo: () => {},
     redo: () => {},
   });
 
   keyboardActionsRef.current = {
-    isWorkbenchOnly: courseMode === 'code-trace' && codeViewMode === 'workbench',
+    isWorkbenchOnly: activeToolkit === 'code-trace' && codeViewMode === 'workbench',
     hasSelection: () => getSelectedIds() !== null,
     canUndo: () => currentUndo.length > 0,
     canRedo: () => currentRedo.length > 0,
@@ -1071,6 +1356,9 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
     copySelection: handleCopySelection,
     cutSelection: handleCutSelection,
     pasteClipboard: handlePasteClipboard,
+    insertImageBlob: (blob: Blob) => {
+      void handleInsertImageBlob(blob);
+    },
     undo: () => {
       handleUndo();
       showToolHud('undo', 'Undo');
@@ -1163,6 +1451,23 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
       const actions = keyboardActionsRef.current;
       if (actions.isWorkbenchOnly || isRecentClipboardOp('paste')) return;
       if (isEditableElement(e.target) || isEditableElement(document.activeElement)) return;
+
+      const items = e.clipboardData?.items;
+      if (items) {
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i];
+          if (item.type.startsWith('image/')) {
+            const file = item.getAsFile();
+            if (file) {
+              markClipboardOp('paste');
+              e.preventDefault();
+              actions.insertImageBlob(file);
+              return;
+            }
+          }
+        }
+      }
+
       if (actions.pasteClipboard(e.clipboardData)) {
         markClipboardOp('paste');
         e.preventDefault();
@@ -1199,11 +1504,22 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
         if (tool === 'eraser') {
           const prevTool = preToggleToolRef.current;
           const next =
-            prevTool === 'eraser' || (courseMode === 'code-trace' && prevTool === 'wire')
+            prevTool === 'eraser' || (activeToolkit !== 'circuit' && prevTool === 'wire')
               ? 'pen'
               : prevTool;
           setTool(next);
-          showToolHud(next, next === 'wire' ? 'Wire' : next === 'select' ? 'Move' : 'Pen');
+          showToolHud(
+            next,
+            next === 'wire'
+              ? 'Wire'
+              : next === 'select'
+                ? 'Move'
+                : next === 'text'
+                  ? 'Text'
+                  : next === 'highlighter'
+                    ? 'Highlight'
+                    : 'Pen',
+          );
         } else {
           preToggleToolRef.current = tool;
           setTool('eraser');
@@ -1216,7 +1532,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
         handleRedo();
         showToolHud('redo', 'Redo');
       } else if (action === 'switch-wire') {
-        if (courseMode === 'code-trace') {
+        if (activeToolkit !== 'circuit') {
           setTool('pen');
           showToolHud('pen', 'Pen');
         } else {
@@ -1228,7 +1544,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
         showToolHud('select', 'Move');
       }
     },
-    [tool, courseMode, handleUndo, handleRedo, showToolHud],
+    [tool, activeToolkit, handleUndo, handleRedo, showToolHud],
   );
 
   // Sync EMR hover/release transitions instantly (zero lift-off required)
@@ -1261,9 +1577,12 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
           const finishedErase = active.stroke;
           const eraserRadius = Math.max(12, finishedErase.width * 2.2);
           const pIdx = active.pageIdx;
+          const useWholeStrokeErase = eraserMode === 'stroke';
           const applyErase = (pg: ScratchPageData): ScratchPageData => ({
             ...pg,
-            strokes: [...pg.strokes, finishedErase],
+            strokes: useWholeStrokeErase
+              ? eraseStrokesAtPoints(pg.strokes, finishedErase.points, eraserRadius).strokes
+              : [...pg.strokes, finishedErase],
             components: pg.components.filter(
               (c) => !doesStrokeIntersectComponent(finishedErase.points, c, eraserRadius),
             ),
@@ -1283,7 +1602,9 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
           activeStrokeRef.current = {
             pageIdx: pIdx,
             stroke: {
+              id: createStrokeId(),
               tool: nextStrokeTool,
+              penStyle: nextStrokeTool === 'pen' ? penStyle : undefined,
               inkId: currentInk.id,
               color: currentInk.hex,
               width: strokeWidth,
@@ -1295,9 +1616,25 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
         }
 
         const backHudKind: HudKind =
-          tool === 'wire' ? 'wire' : tool === 'highlighter' ? 'highlighter' : tool === 'select' ? 'select' : 'pen';
+          tool === 'wire'
+            ? 'wire'
+            : tool === 'highlighter'
+              ? 'highlighter'
+              : tool === 'select'
+                ? 'select'
+                : tool === 'text'
+                  ? 'text'
+                  : 'pen';
         const backHudLbl =
-          tool === 'wire' ? 'Wire' : tool === 'highlighter' ? 'Highlight' : tool === 'select' ? 'Move' : 'Pen';
+          tool === 'wire'
+            ? 'Wire'
+            : tool === 'highlighter'
+              ? 'Highlight'
+              : tool === 'select'
+                ? 'Move'
+                : tool === 'text'
+                  ? 'Text'
+                  : 'Pen';
         showToolHud(backHudKind, backHudLbl);
       }
 
@@ -1307,8 +1644,10 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
       prefs.emrPrimaryAction,
       prefs.emrSecondaryAction,
       executeEmrAction,
+      eraserMode,
       pushPageSnapshotFor,
       tool,
+      penStyle,
       currentInk,
       strokeWidth,
       clearLiveCanvas,
@@ -1318,13 +1657,18 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
 
   const visibleSnapNodes = useMemo(
     () =>
-      tool === 'wire' || draggingStamp || activeSnapIndicator
+      activeToolkit === 'circuit' && (tool === 'wire' || draggingStamp || activeSnapIndicator)
         ? collectSnapTargets(currentPage, undefined, true)
         : [],
-    [tool, draggingStamp, activeSnapIndicator, currentPage],
+    [activeToolkit, tool, draggingStamp, activeSnapIndicator, currentPage],
   );
 
-  const applyLiveEraseAtPoints = (pIdx: number, pts: StrokePoint[], radius: number) => {
+  const applyLiveEraseAtPoints = (
+    pIdx: number,
+    pts: StrokePoint[],
+    radius: number,
+    eraseWholeStrokes: boolean,
+  ) => {
     const pg = pages[pIdx] ?? currentPage;
     const hitCompIds = new Set<string>();
     for (const comp of pg.components) {
@@ -1334,7 +1678,11 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
     for (const w of pg.wires ?? []) {
       if (doesStrokeIntersectWire(pts, w, radius)) hitWireIds.add(w.id);
     }
-    if (hitCompIds.size === 0 && hitWireIds.size === 0) return;
+    const strokeRes = eraseWholeStrokes
+      ? eraseStrokesAtPoints(pg.strokes, pts, radius)
+      : { strokes: pg.strokes, removedCount: 0 };
+
+    if (hitCompIds.size === 0 && hitWireIds.size === 0 && strokeRes.removedCount === 0) return;
 
     if (!erasedSessionRef.current.snapshotTaken || erasedSessionRef.current.pageIdx !== pIdx) {
       erasedSessionRef.current = { pageIdx: pIdx, snapshotTaken: true };
@@ -1350,6 +1698,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
         i === pIdx
           ? {
               ...pageItem,
+              strokes: strokeRes.strokes,
               components: pageItem.components.filter((c) => !hitCompIds.has(c.id)),
               wires: (pageItem.wires ?? []).filter((w) => !hitWireIds.has(w.id)),
             }
@@ -1677,9 +2026,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
     const hardwareErasing = syncEmrButtonTransition(e, true) || emrHoldActiveRef.current;
 
     if (tool === 'select' && !hardwareErasing) {
-      setSelectedCompId(null);
-      setSelectedWireId(null);
-      setSelectedGroup(null);
+      clearAllSelections();
       checkDoubleTapBlankToPen(pIdx, e.clientX, e.clientY);
       return;
     }
@@ -1692,6 +2039,37 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
     const dim = pageDims[pIdx] ?? { logicalW: 768, logicalH: 720 };
     activeLogicalDimRef.current = { w: dim.logicalW, h: dim.logicalH };
 
+    const pg = pages[pIdx] ?? currentPage;
+    const pt = toCanvasPointFromRect(e.nativeEvent, rect, zoomRef.current);
+
+    if (tool === 'text' && !hardwareErasing) {
+      const boxW = Math.min(280, Math.max(140, dim.logicalW - 48));
+      const clampedX = Math.max(24, Math.min(dim.logicalW - boxW - 24, pt.x));
+      const clampedY = Math.max(24, Math.min(dim.logicalH - 64, pt.y));
+      const newTb: ScratchTextBox = {
+        id: `tb-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        x: Math.round(clampedX),
+        y: Math.round(clampedY),
+        width: boxW,
+        text: '',
+        fontSize: 16,
+        bold: false,
+        italic: false,
+        align: 'left',
+        inkId: currentInk.id,
+        color: currentInk.hex,
+        style: 'plain',
+      };
+      pushPageSnapshotFor(pIdx, (pageItem) => ({
+        ...pageItem,
+        textBoxes: [...(pageItem.textBoxes ?? []), newTb],
+      }));
+      clearAllSelections();
+      setSelectedTextBoxId(newTb.id);
+      setEditingTextBoxId(newTb.id);
+      return;
+    }
+
     try {
       canvas.setPointerCapture(e.pointerId);
     } catch {
@@ -1699,10 +2077,9 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
     }
     activePointerIdRef.current = e.pointerId;
 
-    const pg = pages[pIdx] ?? currentPage;
-    const pt = toCanvasPointFromRect(e.nativeEvent, rect, zoomRef.current);
-    const isWireMode = tool === 'wire' && !hardwareErasing;
+    const isWireMode = activeToolkit === 'circuit' && tool === 'wire' && !hardwareErasing;
     const isEraseMode = hardwareErasing || tool === 'eraser';
+    const useStrokeErase = eraserMode === 'stroke';
 
     positionEraserCursor(pIdx, pt.x, pt.y, isEraseMode);
 
@@ -1763,12 +2140,12 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
     if (isEraseMode) {
       erasedSessionRef.current = { pageIdx: pIdx, snapshotTaken: false };
       const eraserRadius = Math.max(12, strokeWidth * 2.2);
-      applyLiveEraseAtPoints(pIdx, [pt], eraserRadius);
+      applyLiveEraseAtPoints(pIdx, [pt], eraserRadius, useStrokeErase);
     } else {
       clearTimers();
 
-      // Hold pen on a terminal/wire node -> start drawing wire seamlessly! (Circuit mode only)
-      if (courseMode !== 'code-trace' && tool === 'pen' && prefs.holdNodeToWire !== false) {
+      // Hold pen on a terminal/wire node -> start drawing wire seamlessly! (Circuit toolkit only)
+      if (activeToolkit === 'circuit' && tool === 'pen' && prefs.holdNodeToWire !== false) {
         const nodeTargets = collectSnapTargets(pg, undefined, false);
         const nearNode = findNearestSnapPoint(pt, nodeTargets, 14);
         if (nearNode) {
@@ -1805,7 +2182,9 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
         : 'pen';
 
     const newStroke: Stroke = {
+      id: createStrokeId(),
       tool: effectiveTool,
+      penStyle: effectiveTool === 'pen' ? penStyle : undefined,
       inkId: currentInk.id,
       color: currentInk.hex,
       width: strokeWidth,
@@ -1850,7 +2229,12 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
 
     const pg = pages[pIdx] ?? currentPage;
 
-    if (tool === 'wire' && !hardwareErasing && activePointerIdRef.current === null) {
+    if (
+      activeToolkit === 'circuit' &&
+      tool === 'wire' &&
+      !hardwareErasing &&
+      activePointerIdRef.current === null
+    ) {
       const targets = collectSnapTargets(pg, undefined, true);
       setActiveSnapIndicator(findNearestSnapPoint({ x, y }, targets, 18));
     }
@@ -1883,6 +2267,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
 
     // Wire routing (either Wire tool or Hold-on-Node transitioned inline wire)
     if (
+      activeToolkit === 'circuit' &&
       ((tool === 'wire' && !hardwareErasing) || inlineWireActiveRef.current) &&
       wireStartSnapRef.current &&
       wireStartSnapRef.current.pageIdx === pIdx
@@ -1932,7 +2317,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
 
     if (showErasing) {
       const eraserRadius = Math.max(12, strokeWidth * 2.2);
-      applyLiveEraseAtPoints(pIdx, pts.slice(-4), eraserRadius);
+      applyLiveEraseAtPoints(pIdx, pts.slice(-4), eraserRadius, eraserMode === 'stroke');
     }
 
     if (active.stroke.tool === 'pen') {
@@ -2003,6 +2388,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
     const pg = pages[pIdx] ?? currentPage;
 
     if (
+      activeToolkit === 'circuit' &&
       ((tool === 'wire' && !hardwareErasing) || inlineWireActiveRef.current) &&
       wireStartSnapRef.current &&
       wireStartSnapRef.current.pageIdx === pIdx
@@ -2054,9 +2440,15 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
     const stroke = active.stroke;
     if (stroke.tool === 'eraser') {
       const eraserRadius = Math.max(12, stroke.width * 2.2);
+      const useWholeStrokeErase = eraserMode === 'stroke';
       const alreadySnapshotted =
         erasedSessionRef.current.snapshotTaken && erasedSessionRef.current.pageIdx === pIdx;
       erasedSessionRef.current.snapshotTaken = false;
+      if (useWholeStrokeErase) {
+        applyLiveEraseAtPoints(pIdx, stroke.points, eraserRadius, true);
+        erasedSessionRef.current.snapshotTaken = false;
+        return;
+      }
       const applyErase = (pageItem: ScratchPageData): ScratchPageData => ({
         ...pageItem,
         strokes: [...pageItem.strokes, stroke],
@@ -2075,8 +2467,9 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
       return;
     }
 
-    // Pen auto-routing when drawing between two component/wire nodes (if NOT already snapped into a shape)
+    // Pen auto-routing when drawing between two component/wire nodes (Circuit toolkit only)
     if (
+      activeToolkit === 'circuit' &&
       stroke.tool === 'pen' &&
       stroke.points.length >= 2 &&
       (pg.components.length > 0 || (pg.wires ?? []).length > 0)
@@ -2131,20 +2524,20 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
     if (
       currentPage.strokes.length === 0 &&
       currentPage.components.length === 0 &&
-      currentWires.length === 0
+      currentWires.length === 0 &&
+      (currentPage.textBoxes?.length ?? 0) === 0 &&
+      (currentPage.images?.length ?? 0) === 0
     ) {
       return;
     }
-    pushPageSnapshot(() => ({ strokes: [], components: [], wires: [] }));
-    setSelectedCompId(null);
-    setSelectedWireId(null);
-    setSelectedGroup(null);
+    pushPageSnapshot(() => ({ strokes: [], components: [], wires: [], textBoxes: [], images: [] }));
+    clearAllSelections();
     setOpenMenu(null);
   };
 
   const handleAddPage = () => {
     const newIdx = pages.length;
-    setPages((prev) => [...prev, { strokes: [], components: [], wires: [] }]);
+    setPages((prev) => [...prev, { strokes: [], components: [], wires: [], textBoxes: [], images: [] }]);
     setUndoStacks((prev) => [...prev, []]);
     setRedoStacks((prev) => [...prev, []]);
     setPageIdx(newIdx);
@@ -2160,7 +2553,11 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
 
   const handleDuplicatePage = () => {
     const clone: ScratchPageData = {
-      strokes: currentPage.strokes.map((s) => ({ ...s, points: s.points.map((pt) => ({ ...pt })) })),
+      strokes: currentPage.strokes.map((s) => ({
+        ...s,
+        id: createStrokeId(),
+        points: s.points.map((pt) => ({ ...pt })),
+      })),
       components: currentPage.components.map((c, idx) => ({
         ...c,
         id: `cmp-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
@@ -2170,15 +2567,21 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
         id: `wire-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
         points: w.points.map((pt) => ({ ...pt })),
       })),
+      textBoxes: (currentPage.textBoxes ?? []).map((tb, idx) => ({
+        ...tb,
+        id: `tb-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+      })),
+      images: (currentPage.images ?? []).map((im, idx) => ({
+        ...im,
+        id: `img-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+      })),
     };
     const insertIdx = pageIdx + 1;
     setPages((prev) => [...prev.slice(0, insertIdx), clone, ...prev.slice(insertIdx)]);
     setUndoStacks((prev) => [...prev.slice(0, insertIdx), [], ...prev.slice(insertIdx)]);
     setRedoStacks((prev) => [...prev.slice(0, insertIdx), [], ...prev.slice(insertIdx)]);
     setPageIdx(insertIdx);
-    setSelectedCompId(null);
-    setSelectedWireId(null);
-    setSelectedGroup(null);
+    clearAllSelections();
     setOpenMenu(null);
   };
 
@@ -2193,9 +2596,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
       if (prevIdx > targetIdx) return prevIdx - 1;
       return Math.min(prevIdx, nextCount - 1);
     });
-    setSelectedCompId(null);
-    setSelectedWireId(null);
-    setSelectedGroup(null);
+    clearAllSelections();
     setOpenMenu(null);
 
     if (removedPage) {
@@ -2232,7 +2633,9 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
     const isEmptyCurrent =
       currentPage.strokes.length === 0 &&
       currentPage.components.length === 0 &&
-      currentWires.length === 0;
+      currentWires.length === 0 &&
+      (currentPage.textBoxes?.length ?? 0) === 0 &&
+      (currentPage.images?.length ?? 0) === 0;
 
     if (isEmptyCurrent) {
       pushPageSnapshot(() => imported);
@@ -2246,13 +2649,11 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
       showNotice(`Imported circuit onto Page ${newIdx + 1}`);
     }
 
-    if (padTitle === 'Workshop Notes' && activeNetlist.title.trim()) {
+    if ((padTitle === 'Workshop Notes' || padTitle === 'Untitled Note') && activeNetlist.title.trim()) {
       const cleanTitle = activeNetlist.title.trim();
       setPadTitle(cleanTitle.length > 36 ? `${cleanTitle.slice(0, 35)}…` : cleanTitle);
     }
-    setSelectedCompId(null);
-    setSelectedWireId(null);
-    setSelectedGroup(null);
+    clearAllSelections();
     setTool('select');
     setOpenMenu(null);
   };
@@ -2387,13 +2788,12 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
             ...pg,
             components: [...pg.components, newComp],
           };
-          return isTraceStampKind(newComp.kind)
+          return isTemplateStampKind(newComp.kind)
             ? withComp
             : resolveConnectedCircuitLabels(withComp, [newComp.id]);
         });
+        clearAllSelections();
         setSelectedCompId(newComp.id);
-        setSelectedWireId(null);
-        setSelectedGroup(null);
         setTool('select');
       }
     };
@@ -2405,7 +2805,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
     window.addEventListener('pointercancel', onUp);
   };
 
-  // Translating an already-selected connected circuit group
+  // Translating an already-selected unified group (components, wires, strokes, textBoxes, images)
   const handleStartGroupMove = (
     pIdx: number,
     group: CircuitGroupSelection,
@@ -2429,6 +2829,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
     const startClientY = e.clientY;
     const initialSnapshot = pages[pIdx] ?? currentPage;
     let didPushSnapshot = false;
+    const hasCircuitItems = group.compIds.length > 0 || group.wireIds.length > 0;
 
     const onMove = (ev: PointerEvent) => {
       if (ev.pointerId !== pointerId) return;
@@ -2437,8 +2838,8 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
       const dy = (ev.clientY - startClientY) / z;
       if (!didPushSnapshot && Math.hypot(dx, dy) < 2) return;
 
-      const snappedDx = prefs.snapToGrid ? snapToGrid(dx) : Math.round(dx);
-      const snappedDy = prefs.snapToGrid ? snapToGrid(dy) : Math.round(dy);
+      const snappedDx = prefs.snapToGrid && hasCircuitItems ? snapToGrid(dx) : Math.round(dx);
+      const snappedDy = prefs.snapToGrid && hasCircuitItems ? snapToGrid(dy) : Math.round(dy);
 
       if (!didPushSnapshot) {
         didPushSnapshot = true;
@@ -2451,7 +2852,16 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
       setPages((prev) =>
         prev.map((pg, idx) =>
           idx === pIdx
-            ? translateCircuitGroup(initialSnapshot, group.compIds, group.wireIds, snappedDx, snappedDy)
+            ? translateCircuitGroup(
+                initialSnapshot,
+                group.compIds,
+                group.wireIds,
+                snappedDx,
+                snappedDy,
+                group.strokeIds ?? [],
+                group.textBoxIds ?? [],
+                group.imageIds ?? [],
+              )
             : pg,
         ),
       );
@@ -2483,7 +2893,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
     window.addEventListener('pointercancel', onUp);
   };
 
-  // Grid-snapped corner resize for selected connected circuit group
+  // Corner resize for selected group (grid-snapped for pure circuit groups, smooth for ink/text/image)
   const handleGroupResizeStart = (
     pIdx: number,
     corner: 'nw' | 'ne' | 'sw' | 'se',
@@ -2510,6 +2920,10 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
     const initialSnapshot = pages[pIdx] ?? currentPage;
     let didPushSnapshot = false;
     const minSpan = GRID_SIZE * 2;
+    const snapCoords =
+      (group.strokeIds?.length ?? 0) === 0 &&
+      (group.textBoxIds?.length ?? 0) === 0 &&
+      (group.imageIds?.length ?? 0) === 0;
 
     const onMove = (ev: PointerEvent) => {
       if (ev.pointerId !== pointerId) return;
@@ -2523,15 +2937,17 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
       let minY = bounds.minY;
       let maxY = bounds.maxY;
 
+      const snapFn = snapCoords ? snapToGrid : (v: number) => Math.round(v);
+
       if (corner === 'nw' || corner === 'sw') {
-        minX = snapToGrid(Math.min(bounds.maxX - minSpan, bounds.minX + dx));
+        minX = snapFn(Math.min(bounds.maxX - minSpan, bounds.minX + dx));
       } else {
-        maxX = snapToGrid(Math.max(bounds.minX + minSpan, bounds.maxX + dx));
+        maxX = snapFn(Math.max(bounds.minX + minSpan, bounds.maxX + dx));
       }
       if (corner === 'nw' || corner === 'ne') {
-        minY = snapToGrid(Math.min(bounds.maxY - minSpan, bounds.minY + dy));
+        minY = snapFn(Math.min(bounds.maxY - minSpan, bounds.minY + dy));
       } else {
-        maxY = snapToGrid(Math.max(bounds.minY + minSpan, bounds.maxY + dy));
+        maxY = snapFn(Math.max(bounds.minY + minSpan, bounds.maxY + dy));
       }
 
       const toBounds: GroupBounds = {
@@ -2554,7 +2970,17 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
       setPages((prev) =>
         prev.map((pg, idx) =>
           idx === pIdx
-            ? resizeCircuitGroup(initialSnapshot, group.compIds, group.wireIds, bounds, toBounds, true)
+            ? resizeCircuitGroup(
+                initialSnapshot,
+                group.compIds,
+                group.wireIds,
+                bounds,
+                toBounds,
+                snapCoords,
+                group.strokeIds ?? [],
+                group.textBoxIds ?? [],
+                group.imageIds ?? [],
+              )
             : pg,
         ),
       );
@@ -2633,14 +3059,17 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
       };
     }
 
-    if (pIdx === pageIdx && selectedGroup && selectedGroup.compIds.includes(comp.id)) {
+    if (
+      pIdx === pageIdx &&
+      selectedGroup &&
+      selectedGroup.compIds.includes(comp.id)
+    ) {
       handleStartGroupMove(pIdx, selectedGroup, e);
       return;
     }
 
+    clearAllSelections();
     setSelectedCompId(comp.id);
-    setSelectedWireId(null);
-    setSelectedGroup(null);
 
     const targetEl = e.currentTarget;
     const pointerId = e.pointerId;
@@ -2662,26 +3091,28 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
     const dim = pageDims[pIdx] ?? { logicalW: 768, logicalH: 720 };
     let latestSinglePage = initialSnapshot;
 
-    const holdTimer = window.setTimeout(() => {
-      import('../../engine/scratchpadStore').then(({ findConnectedCircuitGroup }) => {
-        const grp = findConnectedCircuitGroup(comp.id, initialSnapshot);
-        if (grp) {
-          groupActive = grp;
-          setSelectedCompId(null);
-          setSelectedWireId(null);
-          setSelectedGroup(grp);
-          showNotice(
-            `Connected circuit selected (${grp.compIds.length} parts, ${grp.wireIds.length} wires)`,
-          );
-        }
-      });
-    }, 420);
+    const holdTimer =
+      activeToolkit === 'circuit' && !isTemplateStampKind(comp.kind)
+        ? window.setTimeout(() => {
+            import('../../engine/scratchpadStore').then(({ findConnectedCircuitGroup }) => {
+              const grp = findConnectedCircuitGroup(comp.id, initialSnapshot);
+              if (grp) {
+                groupActive = grp;
+                clearAllSelections();
+                setSelectedGroup(grp);
+                showNotice(
+                  `Connected circuit selected (${grp.compIds.length} parts, ${grp.wireIds.length} wires)`,
+                );
+              }
+            });
+          }, 420)
+        : null;
 
     const onMove = (ev: PointerEvent) => {
       if (ev.pointerId !== pointerId) return;
       const rawDist = Math.hypot(ev.clientX - startClientX, ev.clientY - startClientY);
       if (!didPushSnapshot && rawDist < 4) return;
-      window.clearTimeout(holdTimer);
+      if (holdTimer !== null) window.clearTimeout(holdTimer);
 
       const z = zoomRef.current;
       const dx = (ev.clientX - startClientX) / z;
@@ -2702,7 +3133,16 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
         setPages((prev) =>
           prev.map((pg, idx) =>
             idx === pIdx
-              ? translateCircuitGroup(initialSnapshot, g.compIds, g.wireIds, snappedDx, snappedDy)
+              ? translateCircuitGroup(
+                  initialSnapshot,
+                  g.compIds,
+                  g.wireIds,
+                  snappedDx,
+                  snappedDy,
+                  g.strokeIds ?? [],
+                  g.textBoxIds ?? [],
+                  g.imageIds ?? [],
+                )
               : pg,
           ),
         );
@@ -2737,7 +3177,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
     };
 
     const cleanup = () => {
-      window.clearTimeout(holdTimer);
+      if (holdTimer !== null) window.clearTimeout(holdTimer);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
@@ -2755,7 +3195,12 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
     const onUp = (ev: PointerEvent) => {
       if (ev.pointerId !== pointerId) return;
       cleanup();
-      if (movedSingleComp && !groupActive) {
+      if (
+        movedSingleComp &&
+        !groupActive &&
+        activeToolkit === 'circuit' &&
+        !isTemplateStampKind(comp.kind)
+      ) {
         const relabeled = resolveConnectedCircuitLabels(latestSinglePage, [comp.id]);
         if (relabeled !== latestSinglePage) {
           setPages((prev) => prev.map((pg, idx) => (idx === pIdx ? relabeled : pg)));
@@ -2770,9 +3215,411 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
     window.addEventListener('pointercancel', onUp);
   };
 
+  // Dragging & editing text boxes
+  const handleStartTextBoxMove = (
+    pIdx: number,
+    tb: ScratchTextBox,
+    e: React.PointerEvent<HTMLDivElement>,
+  ) => {
+    if (editingTextBoxId === tb.id) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.stopPropagation();
+    focusScratchpadSurface();
+    setPageIdx(pIdx);
+
+    if (pIdx === pageIdx && selectedGroup?.textBoxIds?.includes(tb.id)) {
+      handleStartGroupMove(pIdx, selectedGroup, e);
+      return;
+    }
+
+    clearAllSelections();
+    setSelectedTextBoxId(tb.id);
+
+    const targetEl = e.currentTarget;
+    const pointerId = e.pointerId;
+    try {
+      targetEl.setPointerCapture(pointerId);
+    } catch {
+      // ignore
+    }
+
+    const startClientX = e.clientX;
+    const startClientY = e.clientY;
+    const origX = tb.x;
+    const origY = tb.y;
+    const initialSnapshot = pages[pIdx] ?? currentPage;
+    const dim = pageDims[pIdx] ?? { logicalW: 768, logicalH: 720 };
+    let didPushSnapshot = false;
+
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      const dist = Math.hypot(ev.clientX - startClientX, ev.clientY - startClientY);
+      if (!didPushSnapshot && dist < 3) return;
+      const z = zoomRef.current;
+      const dx = (ev.clientX - startClientX) / z;
+      const dy = (ev.clientY - startClientY) / z;
+      const nextX = Math.max(8, Math.min(dim.logicalW - Math.min(tb.width, 80), Math.round(origX + dx)));
+      const nextY = Math.max(8, Math.min(dim.logicalH - 28, Math.round(origY + dy)));
+
+      if (!didPushSnapshot) {
+        didPushSnapshot = true;
+        setUndoStacks((prevUndo) =>
+          prevUndo.map((u, i) => (i === pIdx ? [...u.slice(-39), initialSnapshot] : u)),
+        );
+        setRedoStacks((prevRedo) => prevRedo.map((rd, i) => (i === pIdx ? [] : rd)));
+      }
+
+      setPages((prev) =>
+        prev.map((pg, idx) =>
+          idx === pIdx
+            ? {
+                ...pg,
+                textBoxes: (pg.textBoxes ?? []).map((item) =>
+                  item.id === tb.id ? { ...item, x: nextX, y: nextY } : item,
+                ),
+              }
+            : pg,
+        ),
+      );
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      try {
+        if (targetEl.hasPointerCapture(pointerId)) targetEl.releasePointerCapture(pointerId);
+      } catch {
+        // ignore
+      }
+      if (dragCleanupRef.current === cleanup) dragCleanupRef.current = null;
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      cleanup();
+    };
+
+    dragCleanupRef.current?.();
+    dragCleanupRef.current = cleanup;
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
+  const handleTextBoxDoubleClick = (pIdx: number, tb: ScratchTextBox) => {
+    setPageIdx(pIdx);
+    clearAllSelections();
+    setSelectedTextBoxId(tb.id);
+    setEditingTextBoxId(tb.id);
+    textEditUndoPushedRef.current = null;
+  };
+
+  const handleTextBoxChangeText = (pIdx: number, tbId: string, text: string) => {
+    if (textEditUndoPushedRef.current !== tbId) {
+      textEditUndoPushedRef.current = tbId;
+      pushPageSnapshotFor(pIdx, (pg) => ({
+        ...pg,
+        textBoxes: (pg.textBoxes ?? []).map((tb) => (tb.id === tbId ? { ...tb, text } : tb)),
+      }));
+      return;
+    }
+    setPages((prev) =>
+      prev.map((pg, idx) =>
+        idx === pIdx
+          ? {
+              ...pg,
+              textBoxes: (pg.textBoxes ?? []).map((tb) => (tb.id === tbId ? { ...tb, text } : tb)),
+            }
+          : pg,
+      ),
+    );
+  };
+
+  const handleTextBoxFinishEdit = (pIdx: number, tbId: string) => {
+    textEditUndoPushedRef.current = null;
+    setEditingTextBoxId((cur) => (cur === tbId ? null : cur));
+    setPages((prev) =>
+      prev.map((pg, idx) => {
+        if (idx !== pIdx) return pg;
+        const target = (pg.textBoxes ?? []).find((tb) => tb.id === tbId);
+        if (target && !target.text.trim()) {
+          setSelectedTextBoxId((cur) => (cur === tbId ? null : cur));
+          return {
+            ...pg,
+            textBoxes: (pg.textBoxes ?? []).filter((tb) => tb.id !== tbId),
+          };
+        }
+        return pg;
+      }),
+    );
+  };
+
+  const handleStartTextBoxResize = (
+    pIdx: number,
+    tb: ScratchTextBox,
+    e: React.PointerEvent<HTMLDivElement>,
+  ) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+    setPageIdx(pIdx);
+    const targetEl = e.currentTarget;
+    const pointerId = e.pointerId;
+    try {
+      targetEl.setPointerCapture(pointerId);
+    } catch {
+      // ignore
+    }
+
+    const startClientX = e.clientX;
+    const origWidth = tb.width;
+    const initialSnapshot = pages[pIdx] ?? currentPage;
+    const dim = pageDims[pIdx] ?? { logicalW: 768, logicalH: 720 };
+    let didPushSnapshot = false;
+
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      const dx = (ev.clientX - startClientX) / zoomRef.current;
+      if (!didPushSnapshot && Math.abs(dx) < 2) return;
+      const nextWidth = Math.max(96, Math.min(dim.logicalW - tb.x - 12, Math.round(origWidth + dx)));
+
+      if (!didPushSnapshot) {
+        didPushSnapshot = true;
+        setUndoStacks((prevUndo) =>
+          prevUndo.map((u, i) => (i === pIdx ? [...u.slice(-39), initialSnapshot] : u)),
+        );
+        setRedoStacks((prevRedo) => prevRedo.map((rd, i) => (i === pIdx ? [] : rd)));
+      }
+
+      setPages((prev) =>
+        prev.map((pg, idx) =>
+          idx === pIdx
+            ? {
+                ...pg,
+                textBoxes: (pg.textBoxes ?? []).map((item) =>
+                  item.id === tb.id ? { ...item, width: nextWidth } : item,
+                ),
+              }
+            : pg,
+        ),
+      );
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      try {
+        if (targetEl.hasPointerCapture(pointerId)) targetEl.releasePointerCapture(pointerId);
+      } catch {
+        // ignore
+      }
+      if (dragCleanupRef.current === cleanup) dragCleanupRef.current = null;
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      cleanup();
+    };
+
+    dragCleanupRef.current?.();
+    dragCleanupRef.current = cleanup;
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
+  // Dragging & aspect-ratio corner resizing pasted images
+  const handleStartImageMove = (
+    pIdx: number,
+    img: ScratchImageItem,
+    e: React.PointerEvent<SVGRectElement>,
+  ) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+    focusScratchpadSurface();
+    setPageIdx(pIdx);
+
+    if (pIdx === pageIdx && selectedGroup?.imageIds?.includes(img.id)) {
+      handleStartGroupMove(pIdx, selectedGroup, e);
+      return;
+    }
+
+    clearAllSelections();
+    setSelectedImageId(img.id);
+
+    const targetEl = e.currentTarget;
+    const pointerId = e.pointerId;
+    try {
+      targetEl.setPointerCapture(pointerId);
+    } catch {
+      // ignore
+    }
+
+    const startClientX = e.clientX;
+    const startClientY = e.clientY;
+    const origX = img.x;
+    const origY = img.y;
+    const initialSnapshot = pages[pIdx] ?? currentPage;
+    const dim = pageDims[pIdx] ?? { logicalW: 768, logicalH: 720 };
+    let didPushSnapshot = false;
+
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      const dist = Math.hypot(ev.clientX - startClientX, ev.clientY - startClientY);
+      if (!didPushSnapshot && dist < 3) return;
+      const z = zoomRef.current;
+      const dx = (ev.clientX - startClientX) / z;
+      const dy = (ev.clientY - startClientY) / z;
+      const nextX = Math.max(8, Math.min(dim.logicalW - Math.min(img.width, 64), Math.round(origX + dx)));
+      const nextY = Math.max(8, Math.min(dim.logicalH - Math.min(img.height, 64), Math.round(origY + dy)));
+
+      if (!didPushSnapshot) {
+        didPushSnapshot = true;
+        setUndoStacks((prevUndo) =>
+          prevUndo.map((u, i) => (i === pIdx ? [...u.slice(-39), initialSnapshot] : u)),
+        );
+        setRedoStacks((prevRedo) => prevRedo.map((rd, i) => (i === pIdx ? [] : rd)));
+      }
+
+      setPages((prev) =>
+        prev.map((pg, idx) =>
+          idx === pIdx
+            ? {
+                ...pg,
+                images: (pg.images ?? []).map((item) =>
+                  item.id === img.id ? { ...item, x: nextX, y: nextY } : item,
+                ),
+              }
+            : pg,
+        ),
+      );
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      try {
+        if (targetEl.hasPointerCapture(pointerId)) targetEl.releasePointerCapture(pointerId);
+      } catch {
+        // ignore
+      }
+      if (dragCleanupRef.current === cleanup) dragCleanupRef.current = null;
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      cleanup();
+    };
+
+    dragCleanupRef.current?.();
+    dragCleanupRef.current = cleanup;
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
+  const handleStartImageResize = (
+    pIdx: number,
+    corner: 'nw' | 'ne' | 'sw' | 'se',
+    img: ScratchImageItem,
+    e: React.PointerEvent<SVGRectElement>,
+  ) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+    setPageIdx(pIdx);
+
+    const targetEl = e.currentTarget;
+    const pointerId = e.pointerId;
+    try {
+      targetEl.setPointerCapture(pointerId);
+    } catch {
+      // ignore
+    }
+
+    const startClientX = e.clientX;
+    const startClientY = e.clientY;
+    const origX = img.x;
+    const origY = img.y;
+    const origW = img.width;
+    const origH = img.height;
+    const aspect = origW / Math.max(1, origH);
+    const initialSnapshot = pages[pIdx] ?? currentPage;
+    const dim = pageDims[pIdx] ?? { logicalW: 768, logicalH: 720 };
+    let didPushSnapshot = false;
+
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      const z = zoomRef.current;
+      const dx = (ev.clientX - startClientX) / z;
+      const dy = (ev.clientY - startClientY) / z;
+      if (!didPushSnapshot && Math.hypot(dx, dy) < 2) return;
+
+      const xSign = corner === 'nw' || corner === 'sw' ? -1 : 1;
+      const ySign = corner === 'nw' || corner === 'ne' ? -1 : 1;
+      const candidateW = Math.max(origW + dx * xSign, (origH + dy * ySign) * aspect);
+      const maxW = corner === 'nw' || corner === 'sw' ? origX + origW - 8 : dim.logicalW - origX - 8;
+      const nextW = Math.max(64, Math.min(Math.max(64, maxW), Math.round(candidateW)));
+      const nextH = Math.max(40, Math.round(nextW / aspect));
+      const nextX = corner === 'nw' || corner === 'sw' ? Math.round(origX + (origW - nextW)) : origX;
+      const nextY = corner === 'nw' || corner === 'ne' ? Math.round(origY + (origH - nextH)) : origY;
+
+      if (!didPushSnapshot) {
+        didPushSnapshot = true;
+        setUndoStacks((prevUndo) =>
+          prevUndo.map((u, i) => (i === pIdx ? [...u.slice(-39), initialSnapshot] : u)),
+        );
+        setRedoStacks((prevRedo) => prevRedo.map((rd, i) => (i === pIdx ? [] : rd)));
+      }
+
+      setPages((prev) =>
+        prev.map((pg, idx) =>
+          idx === pIdx
+            ? {
+                ...pg,
+                images: (pg.images ?? []).map((item) =>
+                  item.id === img.id
+                    ? { ...item, x: Math.max(8, nextX), y: Math.max(8, nextY), width: nextW, height: nextH }
+                    : item,
+                ),
+              }
+            : pg,
+        ),
+      );
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      try {
+        if (targetEl.hasPointerCapture(pointerId)) targetEl.releasePointerCapture(pointerId);
+      } catch {
+        // ignore
+      }
+      if (dragCleanupRef.current === cleanup) dragCleanupRef.current = null;
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      cleanup();
+    };
+
+    dragCleanupRef.current?.();
+    dragCleanupRef.current = cleanup;
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
   // Title bar drag (floating window move & Windows-style dock edge snap)
   const handleTitleBarPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest('button, input')) return;
+    if (displayMode === 'standalone') return;
+    if ((e.target as HTMLElement).closest('button, input, select, option')) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     e.preventDefault();
     const targetEl = e.currentTarget;
@@ -3011,23 +3858,218 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
     window.addEventListener('pointercancel', onUp);
   };
 
-  const buildPadObject = (): SavedScratchpad => ({
-    id: padId,
-    title: padTitle.trim() || 'Untitled Scratchpad',
-    updatedAt: Date.now(),
+  const resolveCourseMetaForId = useCallback(
+    (courseId: string | null) => {
+      if (!courseId) {
+        return {
+          courseId: null,
+          courseCode: undefined,
+          courseTitle: undefined,
+          courseAccentHex: undefined,
+        };
+      }
+      const matched = availableCourses.find((c) => c.id === courseId);
+      if (matched) {
+        return {
+          courseId: matched.id,
+          courseCode: matched.code,
+          courseTitle: matched.title,
+          courseAccentHex: matched.accentHex,
+        };
+      }
+      if (activeCourseMeta && activeCourseMeta.id === courseId) {
+        return {
+          courseId,
+          courseCode: activeCourseMeta.code,
+          courseTitle: activeCourseMeta.title,
+          courseAccentHex: activeCourseMeta.accentHex,
+        };
+      }
+      if (loadedPad && loadedPad.courseId === courseId) {
+        return {
+          courseId,
+          courseCode: loadedPad.courseCode,
+          courseTitle: loadedPad.courseTitle,
+          courseAccentHex: loadedPad.courseAccentHex,
+        };
+      }
+      return {
+        courseId,
+        courseCode: undefined,
+        courseTitle: undefined,
+        courseAccentHex: undefined,
+      };
+    },
+    [availableCourses, activeCourseMeta, loadedPad],
+  );
+
+  const latestPadStateRef = useRef({
+    padId,
+    padTitle,
+    padCreatedAt,
+    padCourseId,
+    padPinned,
+    activeToolkit,
     contextLabel,
-    courseMode,
     pattern,
     tone,
     pages,
+    savedLibrary,
   });
+  latestPadStateRef.current = {
+    padId,
+    padTitle,
+    padCreatedAt,
+    padCourseId,
+    padPinned,
+    activeToolkit,
+    contextLabel,
+    pattern,
+    tone,
+    pages,
+    savedLibrary,
+  };
+
+  const buildPadObject = useCallback((): SavedScratchpad => {
+    const s = latestPadStateRef.current;
+    const cMeta = resolveCourseMetaForId(s.padCourseId);
+    return {
+      id: s.padId,
+      title: s.padTitle.trim() || 'Untitled Note',
+      createdAt: s.padCreatedAt,
+      updatedAt: Date.now(),
+      contextLabel: s.contextLabel,
+      courseMode: s.activeToolkit === 'code-trace' ? 'code-trace' : 'circuit',
+      toolkit: s.activeToolkit,
+      courseId: cMeta.courseId,
+      courseCode: cMeta.courseCode,
+      courseTitle: cMeta.courseTitle,
+      courseAccentHex: cMeta.courseAccentHex,
+      pinned: s.padPinned,
+      pattern: s.pattern,
+      tone: s.tone,
+      pages: s.pages,
+    };
+  }, [resolveCourseMetaForId]);
+
+  const savePadNow = useCallback(
+    (explicit = false): boolean => {
+      const seq = editSeqRef.current;
+      const pad = buildPadObject();
+      const res = saveScratchpadToLibrarySafe(pad);
+      if (!res.ok) {
+        setSaveStatus('error');
+        showNotice(res.error ?? 'Storage full — remove large images or old notes');
+        return false;
+      }
+      savedSeqRef.current = seq;
+      setSaveStatus('saved');
+      onSavedPad(pad);
+      if (explicit) {
+        setJustSaved(true);
+        setTimeout(() => setJustSaved(false), 1600);
+        showNotice('Note saved');
+      }
+      return true;
+    },
+    [buildPadObject, onSavedPad, showNotice],
+  );
+
+  const flushAutoSaveIfDirty = useCallback(() => {
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    if (editSeqRef.current === savedSeqRef.current) return;
+    const s = latestPadStateRef.current;
+    const existsInLib = s.savedLibrary.some((p) => p.id === s.padId);
+    if (isScratchpadEmpty({ pages: s.pages }) && !existsInLib) {
+      savedSeqRef.current = editSeqRef.current;
+      setSaveStatus('idle');
+      return;
+    }
+    savePadNow(false);
+  }, [savePadNow]);
+
+  const flushAutoSaveRef = useRef(flushAutoSaveIfDirty);
+  flushAutoSaveRef.current = flushAutoSaveIfDirty;
+
+  useEffect(() => {
+    if (dirtyTick === 0 || editSeqRef.current === savedSeqRef.current) return;
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+    }
+    autoSaveTimerRef.current = window.setTimeout(() => {
+      autoSaveTimerRef.current = null;
+      flushAutoSaveRef.current();
+    }, 1200);
+    return () => {
+      if (autoSaveTimerRef.current !== null) {
+        window.clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+    };
+  }, [dirtyTick]);
+
+  useEffect(() => {
+    const onUnload = () => flushAutoSaveRef.current();
+    window.addEventListener('beforeunload', onUnload);
+    return () => window.removeEventListener('beforeunload', onUnload);
+  }, []);
 
   const handleSavePad = () => {
-    const pad = buildPadObject();
-    saveScratchpadToLibrary(pad);
-    onSavedPad(pad);
-    setJustSaved(true);
-    setTimeout(() => setJustSaved(false), 1600);
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    savePadNow(true);
+  };
+
+  const resetToFreshBlankNote = useCallback(
+    (targetCourseId?: string | null) => {
+      skipNextDirtyRef.current = true;
+      editSeqRef.current = 0;
+      savedSeqRef.current = 0;
+      setSaveStatus('idle');
+      setPadId(`pad-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
+      setPadTitle('Untitled Note');
+      setPadCreatedAt(Date.now());
+      setPadCourseId(
+        targetCourseId !== undefined ? targetCourseId : (activeCourseMeta?.id ?? null),
+      );
+      setPadPinned(false);
+      setPages([{ strokes: [], components: [], wires: [], textBoxes: [], images: [] }]);
+      setUndoStacks([[]]);
+      setRedoStacks([[]]);
+      setPageIdx(0);
+      clearAllSelections();
+      setDeletedPageUndo(null);
+    },
+    [activeCourseMeta],
+  );
+
+  const handleNewNote = (targetCourseId?: string | null) => {
+    flushAutoSaveIfDirty();
+    resetToFreshBlankNote(targetCourseId);
+    setOpenMenu(null);
+    showNotice('Started new note');
+  };
+
+  const handleDeleteFromQuickList = (id: string) => {
+    if (id === padId) {
+      resetToFreshBlankNote(padCourseId);
+    }
+    onDeleteSavedPad?.(id);
+  };
+
+  const handleTogglePin = () => {
+    setPadPinned((prev) => !prev);
+  };
+
+  const handleSelectToolkit = (tk: ScratchToolkitId) => {
+    setActiveToolkit(tk);
+    if (tk !== 'none') setStampsOpen(true);
+    setOpenMenu(null);
   };
 
   const handleExportPng = () => {
@@ -3046,11 +4088,40 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
     setOpenMenu(null);
   };
 
+  const quickNotesFiltered = useMemo(() => {
+    const q = quickNotesSearch.trim().toLowerCase();
+    return savedLibrary
+      .filter((note) => {
+        if (quickNotesCourseFilter === 'current' && padCourseId) {
+          if ((note.courseId ?? null) !== padCourseId) return false;
+        } else if (quickNotesCourseFilter === 'current' && !padCourseId) {
+          if (note.courseId) return false;
+        }
+        if (!q) return true;
+        return (
+          note.title.toLowerCase().includes(q) ||
+          (note.courseCode ?? '').toLowerCase().includes(q) ||
+          (note.courseTitle ?? '').toLowerCase().includes(q) ||
+          extractScratchpadSearchText(note).toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => {
+        const pinDiff = (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0);
+        if (pinDiff !== 0) return pinDiff;
+        return b.updatedAt - a.updatedAt;
+      });
+  }, [savedLibrary, quickNotesSearch, quickNotesCourseFilter, padCourseId]);
+
   if (!open) return null;
 
+  const isStandalone = displayMode === 'standalone';
   const isDarkPaper = tone === 'dark';
   const selectedComp = currentPage.components.find((c) => c.id === selectedCompId) ?? null;
   const selectedWire = currentWires.find((w) => w.id === selectedWireId) ?? null;
+  const selectedTextBox =
+    (currentPage.textBoxes ?? []).find((tb) => tb.id === selectedTextBoxId) ?? null;
+  const selectedImage =
+    (currentPage.images ?? []).find((im) => im.id === selectedImageId) ?? null;
   const eraserDiameter = Math.max(14, strokeWidth * 4);
   const compStrokeColor = isDarkPaper ? '#F4EFE2' : '#1E1915';
   const compAccentColor = isDarkPaper ? '#EAB354' : '#B87B1E';
@@ -3085,6 +4156,15 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
   const visiblePageIndices = showAllPagesStack ? pages.map((_, i) => i) : [pageIdx];
   const isHorizontalStack = showAllPagesStack && scrollDirection === 'horizontal';
 
+  const toolkitLabel =
+    activeToolkit === 'circuit'
+      ? 'Circuits'
+      : activeToolkit === 'code-trace'
+        ? 'Code'
+        : activeToolkit === 'math'
+          ? 'Math'
+          : 'Notes';
+
   const renderHudIcon = (kind: HudKind) => {
     switch (kind) {
       case 'pen':
@@ -3097,6 +4177,8 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
         return <MousePointer2 className="w-7 h-7" />;
       case 'highlighter':
         return <Highlighter className="w-7 h-7" />;
+      case 'text':
+        return <Type className="w-7 h-7" />;
       case 'rotate':
         return <RotateCw className="w-7 h-7" />;
       case 'shape':
@@ -3110,7 +4192,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
 
   return (
     <>
-      {snapPreview && (
+      {!isStandalone && snapPreview && (
         <div
           className="fixed z-50 pointer-events-none border-2 border-dashed rounded-xl transition-all"
           style={{
@@ -3138,7 +4220,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
           }}
         >
           <svg
-            viewBox={isTraceStampKind(draggingStamp.kind) ? '-120 -60 240 120' : '-26 -15 52 30'}
+            viewBox={isTemplateStampKind(draggingStamp.kind) ? '-125 -95 250 190' : '-26 -15 52 30'}
             className="w-8 h-5 overflow-visible shrink-0"
           >
             <g transform={draggingStamp.kind === 'ground' ? 'translate(0, -8)' : undefined}>
@@ -3152,21 +4234,25 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
       <section
         ref={scratchpadRootRef}
         tabIndex={-1}
-        style={{ ...dockedStyle, borderColor: 'var(--border-color)' }}
-        className={`relative shrink-0 flex flex-col skewl-surface overflow-hidden focus:outline-none ${
-          dockMode === 'float'
-            ? 'rounded-[14px] border-[2px]'
-            : dockMode === 'right'
-              ? 'border-l-[2px]'
-              : dockMode === 'left'
-                ? 'border-r-[2px]'
-                : dockMode === 'bottom'
-                  ? 'border-t-[2px]'
-                  : 'border-b-[2px]'
-        }`}
+        style={isStandalone ? undefined : { ...dockedStyle, borderColor: 'var(--border-color)' }}
+        className={
+          isStandalone
+            ? 'relative flex-1 min-w-0 min-h-0 h-full w-full flex flex-col skewl-surface overflow-hidden focus:outline-none'
+            : `relative shrink-0 flex flex-col skewl-surface overflow-hidden focus:outline-none ${
+                dockMode === 'float'
+                  ? 'rounded-[14px] border-[2px]'
+                  : dockMode === 'right'
+                    ? 'border-l-[2px]'
+                    : dockMode === 'left'
+                      ? 'border-r-[2px]'
+                      : dockMode === 'bottom'
+                        ? 'border-t-[2px]'
+                        : 'border-b-[2px]'
+              }`
+        }
         aria-label="Scratch Pad Workspace"
       >
-        {dockMode !== 'float' && (
+        {!isStandalone && dockMode !== 'float' && (
           <div
             onPointerDown={handleDockResizeStart}
             draggable={false}
@@ -3182,22 +4268,102 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
           onPointerDown={handleTitleBarPointerDown}
           draggable={false}
           onDragStart={(e) => e.preventDefault()}
-          className="px-2.5 py-1.5 border-b-[1.5px] flex items-center justify-between gap-2 text-xs cursor-move select-none skewl-surface-soft"
+          className={`px-2.5 py-1.5 border-b-[1.5px] flex items-center justify-between gap-2 text-xs select-none skewl-surface-soft ${
+            isStandalone ? '' : 'cursor-move'
+          }`}
           style={{ borderColor: 'var(--border-color)', touchAction: 'none' }}
         >
           <div className="flex items-center gap-1.5 min-w-0 flex-1">
-            <GripHorizontal className="w-3.5 h-3.5 opacity-60 shrink-0" />
-            <PenTool className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-gold)' }} />
+            {isStandalone ? (
+              <>
+                {onToggleSidebar && !sidebarOpen && (
+                  <button
+                    type="button"
+                    onClick={onToggleSidebar}
+                    className="p-1 skewl-tactile-btn skewl-surface text-[11px] font-bold shrink-0"
+                    title="Show sidebar"
+                  >
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setQuickNotesOpen((v) => !v)}
+                  style={
+                    quickNotesOpen
+                      ? { borderColor: 'var(--accent-gold)', color: 'var(--accent-gold)' }
+                      : undefined
+                  }
+                  className="inline-flex items-center gap-1 px-2 py-1 skewl-tactile-btn skewl-surface text-[11px] font-bold shrink-0"
+                  title="Toggle Quick Notes Drawer"
+                >
+                  <PanelLeft className="w-3.5 h-3.5" />
+                  <span className="hidden lg:inline">Notes</span>
+                </button>
+                {onOpenMasterNotebook && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      flushAutoSaveIfDirty();
+                      onOpenMasterNotebook(padCourseId);
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-1 skewl-tactile-btn skewl-surface text-[11px] font-bold shrink-0"
+                    title="Open Master Notebook"
+                  >
+                    <Notebook className="w-3.5 h-3.5" style={{ color: 'var(--accent-gold)' }} />
+                    <span className="hidden md:inline">Notebook</span>
+                  </button>
+                )}
+                {returnCourseLabel && onReturnToCourse && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      flushAutoSaveIfDirty();
+                      onReturnToCourse();
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-1 skewl-tactile-btn skewl-surface text-[11px] font-bold shrink-0"
+                    style={{ borderColor: 'var(--accent)', color: 'var(--accent)' }}
+                    title={`Return to ${returnCourseLabel}`}
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline truncate max-w-[120px]">{returnCourseLabel}</span>
+                  </button>
+                )}
+              </>
+            ) : (
+              <GripHorizontal className="w-3.5 h-3.5 opacity-60 shrink-0" />
+            )}
+            <PenTool className="w-3.5 h-3.5 shrink-0 hidden sm:inline" style={{ color: 'var(--accent-gold)' }} />
             <input
               type="text"
               value={padTitle}
               onChange={(e) => setPadTitle(e.target.value)}
               aria-label="Scratchpad title"
-              className="min-w-0 w-28 sm:w-44 px-1.5 py-0.5 rounded border text-xs font-display-ghibli font-bold skewl-surface focus:outline-none focus:border-[var(--accent-gold)]"
+              className={`min-w-0 px-1.5 py-0.5 rounded border text-xs font-display-ghibli font-bold skewl-surface focus:outline-none focus:border-[var(--accent-gold)] ${
+                isStandalone ? 'w-32 sm:w-52' : 'w-24 sm:w-36'
+              }`}
               style={{ borderColor: 'var(--border-subtle)' }}
             />
+            <div className="hidden sm:flex items-center gap-1 shrink-0">
+              <Folder className="w-3 h-3 opacity-65 shrink-0" />
+              <select
+                value={padCourseId ?? ''}
+                onChange={(e) => setPadCourseId(e.target.value ? e.target.value : null)}
+                aria-label="Course folder"
+                title="Assign note to course folder"
+                className="max-w-[130px] px-1.5 py-0.5 rounded border text-[11px] font-bold skewl-surface focus:outline-none focus:border-[var(--accent-gold)]"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
+                <option value="">General / Textbook</option>
+                {availableCourses.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.code} · {c.title}
+                  </option>
+                ))}
+              </select>
+            </div>
             {stylusDetected && (
-              <span className="hidden sm:inline-flex skewl-stamp-seal text-[9px] font-bold">
+              <span className="hidden xl:inline-flex skewl-stamp-seal text-[9px] font-bold">
                 Stylus
               </span>
             )}
@@ -3215,7 +4381,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
             data-scratchpad-popover-root="true"
             className="relative flex items-center gap-1 shrink-0"
           >
-            {courseMode === 'code-trace' && (
+            {activeToolkit === 'code-trace' && (
               <div className="flex items-center gap-0.5 skewl-plaque p-0.5 text-[10px] font-bold">
                 {(
                   [
@@ -3241,17 +4407,85 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
 
             <button
               type="button"
+              onClick={handleTogglePin}
+              style={padPinned ? { borderColor: 'var(--accent-gold)', color: 'var(--accent-gold)' } : undefined}
+              className="p-1.5 skewl-tactile-btn skewl-surface text-[11px] font-bold"
+              title={padPinned ? 'Unpin note' : 'Pin note to top'}
+              aria-label={padPinned ? 'Unpin note' : 'Pin note'}
+            >
+              {padPinned ? <Pin className="w-3.5 h-3.5" /> : <PinOff className="w-3.5 h-3.5 opacity-70" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleNewNote()}
+              className="inline-flex items-center gap-1 px-2 py-1 skewl-tactile-btn skewl-surface text-[11px] font-bold"
+              title="Start a blank note (auto-saves current note)"
+            >
+              <Plus className="w-3 h-3" style={{ color: 'var(--accent)' }} />
+              <span className="hidden md:inline">New</span>
+            </button>
+
+            <button
+              type="button"
               onClick={handleSavePad}
               className="inline-flex items-center gap-1 px-2 py-1 skewl-tactile-btn skewl-surface text-[11px] font-bold"
-              title="Save Scratchpad to Library"
+              style={
+                saveStatus === 'error'
+                  ? { borderColor: 'var(--accent-terracotta)', color: 'var(--accent-terracotta)' }
+                  : undefined
+              }
+              title="Save Note Now (auto-saves continuously)"
             >
-              {justSaved ? (
+              {justSaved || saveStatus === 'saved' ? (
                 <Check className="w-3 h-3" style={{ color: 'var(--accent)' }} />
               ) : (
                 <Save className="w-3 h-3" style={{ color: 'var(--accent-gold)' }} />
               )}
-              <span className="hidden sm:inline">{justSaved ? 'Saved' : 'Save'}</span>
+              <span className="hidden sm:inline">
+                {justSaved
+                  ? 'Saved'
+                  : saveStatus === 'saving'
+                    ? 'Saving…'
+                    : saveStatus === 'saved'
+                      ? 'Saved'
+                      : saveStatus === 'error'
+                        ? 'Retry Save'
+                        : 'Save'}
+              </span>
             </button>
+
+            {isStandalone && onToggleCalculator && (
+              <button
+                type="button"
+                onClick={onToggleCalculator}
+                style={
+                  calculatorOpen
+                    ? { borderColor: 'var(--accent-gold)', color: 'var(--accent-gold)' }
+                    : undefined
+                }
+                className="inline-flex items-center gap-1 px-2 py-1 skewl-tactile-btn skewl-surface text-[11px] font-bold"
+                title="Toggle Scientific / Programmer Calculator"
+              >
+                <Calculator className="w-3.5 h-3.5" />
+                <span className="hidden xl:inline">Calc</span>
+              </button>
+            )}
+
+            {!isStandalone && onExpandToStandalone && (
+              <button
+                type="button"
+                onClick={() => {
+                  flushAutoSaveIfDirty();
+                  onExpandToStandalone();
+                }}
+                className="p-1.5 skewl-tactile-btn skewl-surface text-xs font-bold"
+                title="Expand to Full-Screen Scratchpad Workspace"
+                aria-label="Expand Scratchpad"
+              >
+                <Maximize2 className="w-3.5 h-3.5" style={{ color: 'var(--accent-gold)' }} />
+              </button>
+            )}
 
             <button
               type="button"
@@ -3262,11 +4496,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
                   : undefined
               }
               className="inline-flex items-center gap-1 px-2 py-1 skewl-tactile-btn skewl-surface text-[11px] font-bold"
-              title={
-                courseMode === 'code-trace'
-                  ? 'More actions: Library, Export & Dock'
-                  : 'More actions: Library, Import Circuit, Export & Dock'
-              }
+              title="More actions: Master Notebook, Library, Export & Dock"
               aria-label="More scratchpad options"
             >
               <MoreHorizontal className="w-3.5 h-3.5" />
@@ -3277,18 +4507,33 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
                 className="absolute right-0 top-full mt-1.5 z-40 w-56 skewl-card p-2 space-y-1.5 text-[11px] shadow-xl"
                 style={{ borderColor: 'var(--border-color)' }}
               >
+                {onOpenMasterNotebook && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      flushAutoSaveIfDirty();
+                      setOpenMenu(null);
+                      onOpenMasterNotebook(padCourseId);
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg skewl-surface-soft hover:opacity-100 font-bold text-left"
+                  >
+                    <Notebook className="w-3.5 h-3.5" style={{ color: 'var(--accent-gold)' }} />
+                    <span>Open Master Notebook</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
+                    flushAutoSaveIfDirty();
                     setOpenMenu(null);
                     onOpenLibrary();
                   }}
                   className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg skewl-surface-soft hover:opacity-100 font-bold text-left"
                 >
-                  <BookMarked className="w-3.5 h-3.5" style={{ color: 'var(--accent-gold)' }} />
-                  <span>Open Saved Library</span>
+                  <BookOpen className="w-3.5 h-3.5" style={{ color: 'var(--accent-gold)' }} />
+                  <span>Quick Saved Library</span>
                 </button>
-                {courseMode !== 'code-trace' && (
+                {activeToolkit === 'circuit' && (
                   <button
                     type="button"
                     disabled={!activeNetlist}
@@ -3317,57 +4562,64 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
                     <span>JSON</span>
                   </button>
                 </div>
-                <div className="border-t pt-1.5 space-y-1" style={{ borderColor: 'var(--border-subtle)' }}>
-                  <div className="px-1 text-[10px] font-mono-eng uppercase opacity-70 font-bold">
-                    Window Dock
+                {!isStandalone && (
+                  <div className="border-t pt-1.5 space-y-1" style={{ borderColor: 'var(--border-subtle)' }}>
+                    <div className="px-1 text-[10px] font-mono-eng uppercase opacity-70 font-bold">
+                      Window Dock
+                    </div>
+                    <div className="grid grid-cols-4 gap-1">
+                      {(
+                        [
+                          ['left', 'Left', PanelLeft],
+                          ['bottom', 'Bottom', PanelBottom],
+                          ['right', 'Right', PanelRight],
+                          ['float', 'Float', PictureInPicture2],
+                        ] as const
+                      ).map(([dId, tip, Icon]) => (
+                        <button
+                          key={dId}
+                          type="button"
+                          onClick={() => {
+                            onChangeDockMode(dId);
+                            setOpenMenu(null);
+                          }}
+                          title={`Snap ${tip}`}
+                          className={`flex flex-col items-center gap-0.5 py-1 rounded border text-[9px] font-bold ${
+                            dockMode === dId
+                              ? 'skewl-accent-bg text-white border-transparent'
+                              : 'skewl-surface-soft opacity-80 hover:opacity-100'
+                          }`}
+                        >
+                          <Icon className="w-3 h-3" />
+                          <span>{tip}</span>
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                  <div className="grid grid-cols-4 gap-1">
-                    {(
-                      [
-                        ['left', 'Left', PanelLeft],
-                        ['bottom', 'Bottom', PanelBottom],
-                        ['right', 'Right', PanelRight],
-                        ['float', 'Float', PictureInPicture2],
-                      ] as const
-                    ).map(([dId, tip, Icon]) => (
-                      <button
-                        key={dId}
-                        type="button"
-                        onClick={() => {
-                          onChangeDockMode(dId);
-                          setOpenMenu(null);
-                        }}
-                        title={`Snap ${tip}`}
-                        className={`flex flex-col items-center gap-0.5 py-1 rounded border text-[9px] font-bold ${
-                          dockMode === dId
-                            ? 'skewl-accent-bg text-white border-transparent'
-                            : 'skewl-surface-soft opacity-80 hover:opacity-100'
-                        }`}
-                      >
-                        <Icon className="w-3 h-3" />
-                        <span>{tip}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                )}
               </div>
             )}
 
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close Scratch Pad"
-              title="Close Scratch Pad"
-              className="p-1.5 skewl-tactile-btn skewl-surface text-xs font-bold hover:opacity-100"
-              style={{ borderColor: 'var(--accent-terracotta)', color: 'var(--accent-terracotta)' }}
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
+            {!isStandalone && (
+              <button
+                type="button"
+                onClick={() => {
+                  flushAutoSaveIfDirty();
+                  onClose();
+                }}
+                aria-label="Close Scratch Pad"
+                title="Close Scratch Pad"
+                className="p-1.5 skewl-tactile-btn skewl-surface text-xs font-bold hover:opacity-100"
+                style={{ borderColor: 'var(--accent-terracotta)', color: 'var(--accent-terracotta)' }}
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
         </div>
 
         {/* Row 2: Compact Toolbar (hidden in full-workbench code-trace mode) */}
-        {(courseMode !== 'code-trace' || codeViewMode !== 'workbench') && (
+        {(activeToolkit !== 'code-trace' || codeViewMode !== 'workbench') && (
         <div
           data-scratchpad-popover-root="true"
           className="relative z-30 px-2.5 py-1.5 border-b flex flex-wrap items-center justify-between gap-1.5 text-xs"
@@ -3376,14 +4628,15 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
           <div className="flex flex-wrap items-center gap-1">
             {(
               [
-                ['pen', 'Pen', PenTool, courseMode === 'code-trace' ? 'Freehand pen (hold end to straighten box)' : 'Freehand pen (hold node to wire, hold end to straighten shape)'],
+                ['pen', 'Pen', PenTool, activeToolkit === 'circuit' ? 'Freehand pen (hold node to wire, hold end to straighten shape)' : 'Freehand pen (hold end to straighten shape)'],
                 ['wire', 'Wire', Waypoints, 'Grid-snapped orthogonal wire routing (double-tap blank to return to Pen)'],
                 ['highlighter', 'Highlight', Highlighter, 'Highlighter'],
-                ['eraser', 'Erase', Eraser, courseMode === 'code-trace' ? 'Eraser (strokes & templates)' : 'Eraser (strokes, wires & parts)'],
-                ['select', 'Move', MousePointer2, courseMode === 'code-trace' ? 'Move/edit templates (double-tap to rotate, double-tap blank for Pen)' : 'Move/edit components (double-tap part to rotate, double-tap blank for Pen)'],
+                ['eraser', 'Erase', Eraser, 'Eraser (toggle Stroke / Area)'],
+                ['select', 'Move', MousePointer2, 'Lasso & select strokes, text, images, wires & parts'],
+                ['text', 'Text', Type, 'Insert or edit typed text box (T)'],
               ] as const
             )
-              .filter(([tId]) => !(courseMode === 'code-trace' && tId === 'wire'))
+              .filter(([tId]) => !(activeToolkit !== 'circuit' && tId === 'wire'))
               .map(([tId, lbl, Icon, tip]) => (
               <button
                 key={tId}
@@ -3404,6 +4657,54 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
               </button>
             ))}
 
+            <button
+              type="button"
+              onClick={() => imageInputRef.current?.click()}
+              className="inline-flex items-center gap-1 px-2 py-1 skewl-tactile-btn skewl-surface opacity-85 hover:opacity-100 text-[11px] font-bold"
+              title="Insert image / textbook screenshot (or Ctrl+V / drag-drop onto page)"
+            >
+              <ImagePlus className="w-3 h-3" style={{ color: 'var(--accent)' }} />
+              <span className="hidden 2xl:inline">Image</span>
+            </button>
+            <input
+              ref={imageInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void handleInsertImageBlob(f, pageIdx);
+                e.target.value = '';
+              }}
+            />
+
+            {tool === 'eraser' && (
+              <div className="flex items-center gap-0.5 skewl-plaque p-0.5 text-[10px] font-bold">
+                {(
+                  [
+                    ['stroke', 'Stroke'],
+                    ['area', 'Area'],
+                  ] as const
+                ).map(([emId, emLbl]) => (
+                  <button
+                    key={emId}
+                    type="button"
+                    onClick={() => setEraserMode(emId)}
+                    className={`px-1.5 py-0.5 rounded ${
+                      eraserMode === emId ? 'skewl-accent-bg text-white' : 'opacity-75 hover:opacity-100'
+                    }`}
+                    title={
+                      emId === 'stroke'
+                        ? 'Stroke Eraser: removes whole strokes on contact'
+                        : 'Area Eraser: erases pixels along path'
+                    }
+                  >
+                    {emLbl}
+                  </button>
+                ))}
+              </div>
+            )}
+
             {/* Style Popover */}
             <div className="relative">
               <button
@@ -3415,7 +4716,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
                     : undefined
                 }
                 className="inline-flex items-center gap-1.5 px-2 py-1 skewl-tactile-btn skewl-surface-soft text-[11px] font-bold"
-                title="Ink colour, stroke thickness & palm rejection"
+                title="Pen tip, ink colour, stroke thickness, eraser mode & palm rejection"
               >
                 <span
                   className="w-3 h-3 rounded-full border border-black/30 shrink-0"
@@ -3427,14 +4728,44 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
 
               {openMenu === 'style' && (
                 <div
-                  className="absolute left-0 top-full mt-1.5 z-40 w-56 skewl-card p-2.5 space-y-2.5 text-[11px] shadow-xl"
+                  className="absolute left-0 top-full mt-1.5 z-40 w-64 skewl-card p-2.5 space-y-2.5 text-[11px] shadow-xl"
                   style={{ borderColor: 'var(--border-color)' }}
                 >
                   <div className="space-y-1">
                     <div className="text-[10px] font-mono-eng uppercase opacity-70 font-bold">
+                      Pen Tip Style
+                    </div>
+                    <div className="grid grid-cols-4 gap-1 skewl-plaque p-0.5">
+                      {(
+                        [
+                          ['fountain', 'Fountain'],
+                          ['ballpoint', 'Ball'],
+                          ['pencil', 'Pencil'],
+                          ['marker', 'Marker'],
+                        ] as const
+                      ).map(([psId, psLbl]) => (
+                        <button
+                          key={psId}
+                          type="button"
+                          onClick={() => {
+                            setPenStyle(psId);
+                            if (tool !== 'pen' && tool !== 'highlighter') setTool('pen');
+                          }}
+                          className={`py-1 rounded text-[10px] font-bold ${
+                            penStyle === psId ? 'skewl-accent-bg text-white' : 'opacity-75'
+                          }`}
+                        >
+                          {psLbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="text-[10px] font-mono-eng uppercase opacity-70 font-bold">
                       Ink Colour
                     </div>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       {inkPalette.map((ink, idx) => (
                         <button
                           key={ink.id}
@@ -3459,10 +4790,11 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
                   </div>
 
                   <div className="space-y-1">
-                    <div className="text-[10px] font-mono-eng uppercase opacity-70 font-bold">
-                      Stroke Size
+                    <div className="flex items-center justify-between text-[10px] font-mono-eng uppercase opacity-70 font-bold">
+                      <span>Stroke Size</span>
+                      <span>{strokeWidth}px</span>
                     </div>
-                    <div className="grid grid-cols-3 gap-1 skewl-plaque p-0.5">
+                    <div className="grid grid-cols-4 gap-1 skewl-plaque p-0.5">
                       {WIDTH_PRESETS.map((wp) => (
                         <button
                           key={wp.label}
@@ -3475,6 +4807,42 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
                           {wp.label}
                         </button>
                       ))}
+                    </div>
+                    <input
+                      type="range"
+                      min={1}
+                      max={16}
+                      step={0.5}
+                      value={strokeWidth}
+                      onChange={(e) => setStrokeWidth(parseFloat(e.target.value))}
+                      className="w-full accent-[var(--accent-gold)] cursor-pointer"
+                      aria-label="Continuous stroke width"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="text-[10px] font-mono-eng uppercase opacity-70 font-bold">
+                      Eraser Mode
+                    </div>
+                    <div className="grid grid-cols-2 gap-1 skewl-plaque p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setEraserMode('stroke')}
+                        className={`py-1 rounded text-[10px] font-bold ${
+                          eraserMode === 'stroke' ? 'skewl-accent-bg text-white' : 'opacity-75'
+                        }`}
+                      >
+                        Whole Stroke
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEraserMode('area')}
+                        className={`py-1 rounded text-[10px] font-bold ${
+                          eraserMode === 'area' ? 'skewl-accent-bg text-white' : 'opacity-75'
+                        }`}
+                      >
+                        Pixel Area
+                      </button>
                     </div>
                   </div>
 
@@ -3492,6 +4860,74 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
                     </span>
                     <span className="font-mono-eng text-[10px]">{penOnly ? 'PEN ONLY' : 'OFF'}</span>
                   </button>
+                </div>
+              )}
+            </div>
+
+            {/* Toolkit Switcher Popover */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setOpenMenu((m) => (m === 'tools' ? null : 'tools'))}
+                style={
+                  openMenu === 'tools' || activeToolkit !== 'none'
+                    ? { borderColor: 'var(--accent-gold)', color: 'var(--accent-gold)' }
+                    : undefined
+                }
+                className="inline-flex items-center gap-1 px-2 py-1 skewl-tactile-btn skewl-surface-soft text-[11px] font-bold"
+                title="Switch specialized toolkit (Notes, Circuits, Code & Bits, Math & Graphs)"
+              >
+                {activeToolkit === 'circuit' ? (
+                  <Cpu className="w-3 h-3" />
+                ) : activeToolkit === 'code-trace' ? (
+                  <Code2 className="w-3 h-3" />
+                ) : activeToolkit === 'math' ? (
+                  <Sigma className="w-3 h-3" />
+                ) : (
+                  <Notebook className="w-3 h-3" />
+                )}
+                <span className="hidden md:inline">{toolkitLabel}</span>
+                <ChevronDown className="w-3 h-3 opacity-70" />
+              </button>
+
+              {openMenu === 'tools' && (
+                <div
+                  className="absolute left-0 top-full mt-1.5 z-40 w-64 skewl-card p-2 space-y-1 text-[11px] shadow-xl"
+                  style={{ borderColor: 'var(--border-color)' }}
+                >
+                  <div className="px-1 text-[10px] font-mono-eng uppercase opacity-70 font-bold">
+                    Specialized Toolkit
+                  </div>
+                  {(
+                    [
+                      ['none', 'Notes (Clean Canvas)', 'Pure notes, handwriting, text & images', Notebook],
+                      ['circuit', 'Circuits & Schematics', 'Orthogonal wires, nodes & 10 parts', Cpu],
+                      ['code-trace', 'Code & Bits Trace', 'CPU, ALU, tables & trace workbench', Code2],
+                      ['math', 'Math & Graphs', 'XY axes, polar, unit circle, matrix & table', Sigma],
+                    ] as const
+                  ).map(([tkId, tkTitle, tkDesc, Icon]) => {
+                    const selected = activeToolkit === tkId;
+                    return (
+                      <button
+                        key={tkId}
+                        type="button"
+                        onClick={() => handleSelectToolkit(tkId)}
+                        className={`w-full flex items-start gap-2 px-2 py-1.5 rounded-lg border text-left transition-colors ${
+                          selected ? 'skewl-surface-soft' : 'border-transparent hover:bg-black/10'
+                        }`}
+                        style={selected ? { borderColor: 'var(--accent-gold)' } : undefined}
+                      >
+                        <Icon
+                          className="w-3.5 h-3.5 mt-0.5 shrink-0"
+                          style={selected ? { color: 'var(--accent-gold)' } : undefined}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="font-bold leading-tight">{tkTitle}</div>
+                          <div className="text-[10px] opacity-65 leading-snug">{tkDesc}</div>
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -3774,7 +5210,9 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
                         >
                           Page {idx + 1}
                           <span className="ml-1.5 text-[10px] font-mono-eng opacity-65">
-                            ({pg.components.length}p · {(pg.wires ?? []).length}w)
+                            {pg.components.length > 0 || (pg.wires ?? []).length > 0
+                              ? `(${pg.components.length}p · ${(pg.wires ?? []).length}w)`
+                              : `(${pg.strokes.length + (pg.textBoxes?.length ?? 0) + (pg.images?.length ?? 0)})`}
                           </span>
                         </button>
                         {pages.length > 1 && (
@@ -3815,7 +5253,9 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
                       disabled={
                         currentPage.strokes.length === 0 &&
                         currentPage.components.length === 0 &&
-                        currentWires.length === 0
+                        currentWires.length === 0 &&
+                        (currentPage.textBoxes?.length ?? 0) === 0 &&
+                        (currentPage.images?.length ?? 0) === 0
                       }
                       className="w-full flex items-center gap-2 px-2 py-1 rounded skewl-surface-soft font-bold text-left disabled:opacity-40"
                     >
@@ -3837,36 +5277,42 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
               )}
             </div>
 
-            <button
-              type="button"
-              onClick={() => setStampsOpen((v) => !v)}
-              style={
-                stampsOpen
-                  ? { borderColor: 'var(--accent-gold)', color: 'var(--accent-gold)' }
-                  : undefined
-              }
-              className="inline-flex items-center gap-1 px-2 py-1 skewl-tactile-btn skewl-surface-soft text-[10px] font-bold"
-              title={
-                courseMode === 'code-trace'
-                  ? 'Toggle code-tracing pad templates'
-                  : 'Toggle circuit component diagrams tray'
-              }
-            >
-              {courseMode === 'code-trace' ? (
-                <Code2 className="w-3 h-3" />
-              ) : (
-                <Cpu className="w-3 h-3" />
-              )}
-              <span className="hidden md:inline">
-                {courseMode === 'code-trace' ? 'Templates' : 'Parts'}
-              </span>
-            </button>
+            {activeToolkit !== 'none' && (
+              <button
+                type="button"
+                onClick={() => setStampsOpen((v) => !v)}
+                style={
+                  stampsOpen
+                    ? { borderColor: 'var(--accent-gold)', color: 'var(--accent-gold)' }
+                    : undefined
+                }
+                className="inline-flex items-center gap-1 px-2 py-1 skewl-tactile-btn skewl-surface-soft text-[10px] font-bold"
+                title={`Toggle ${toolkitLabel.toLowerCase()} stamp tray`}
+              >
+                {activeToolkit === 'code-trace' ? (
+                  <Code2 className="w-3 h-3" />
+                ) : activeToolkit === 'math' ? (
+                  <Sigma className="w-3 h-3" />
+                ) : (
+                  <Cpu className="w-3 h-3" />
+                )}
+                <span className="hidden md:inline">
+                  {activeToolkit === 'code-trace'
+                    ? 'Templates'
+                    : activeToolkit === 'math'
+                      ? 'Graphs'
+                      : 'Parts'}
+                </span>
+              </button>
+            )}
           </div>
         </div>
         )}
 
-        {/* Row 3: Stamp Diagrams / Trace Templates Tray */}
-        {stampsOpen && (courseMode !== 'code-trace' || codeViewMode !== 'workbench') && (
+        {/* Row 3: Stamp Diagrams / Trace & Math Templates Tray */}
+        {stampsOpen &&
+          activeToolkit !== 'none' &&
+          (activeToolkit !== 'code-trace' || codeViewMode !== 'workbench') && (
           <div
             className="px-2.5 py-1.5 border-b flex items-center gap-1.5 overflow-x-auto text-[10px]"
             style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-soft)' }}
@@ -3883,7 +5329,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
                 title={`Drag onto pad (or tap) to place ${stamp.name}`}
               >
                 <svg
-                  viewBox={isTraceStampKind(stamp.kind) ? '-120 -60 240 120' : '-26 -15 52 30'}
+                  viewBox={isTemplateStampKind(stamp.kind) ? '-125 -95 250 190' : '-26 -15 52 30'}
                   className="w-10 h-5 overflow-visible pointer-events-none"
                 >
                   <g transform={stamp.kind === 'ground' ? 'translate(0, -8)' : undefined}>
@@ -3896,7 +5342,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
               </button>
             ))}
 
-            {courseMode !== 'code-trace' && (
+            {activeToolkit === 'circuit' && (
               <button
                 type="button"
                 disabled={!activeNetlist}
@@ -3911,22 +5357,150 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
           </div>
         )}
 
-        {/* Code-Trace Workbench + Multi-Page Ink Stage */}
-        <div
-          className={`flex-1 min-h-0 flex overflow-hidden ${
-            courseMode === 'code-trace' && codeViewMode === 'split'
-              ? dockMode === 'bottom'
-                ? 'flex-row'
+        {/* Workspace Body: Standalone Quick Notes Drawer + Code-Trace Workbench + Multi-Page Ink Stage */}
+        <div className="flex-1 min-h-0 flex overflow-hidden">
+          {isStandalone && quickNotesOpen && (
+            <aside
+              className="w-64 shrink-0 border-r flex flex-col skewl-surface overflow-hidden"
+              style={{ borderColor: 'var(--border-color)' }}
+              aria-label="Quick Notes Drawer"
+            >
+              <div
+                className="p-2 border-b space-y-2 shrink-0"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="text-[11px] font-display-ghibli font-bold opacity-85">
+                    Quick Notes ({quickNotesFiltered.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleNewNote(quickNotesCourseFilter === 'current' ? padCourseId : undefined)
+                    }
+                    className="inline-flex items-center gap-1 px-2 py-0.5 skewl-tactile-btn skewl-accent-bg text-white text-[10px] font-bold"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>New</span>
+                  </button>
+                </div>
+
+                <div className="relative">
+                  <Search className="w-3 h-3 absolute left-2 top-1/2 -translate-y-1/2 opacity-50 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={quickNotesSearch}
+                    onChange={(e) => setQuickNotesSearch(e.target.value)}
+                    placeholder="Search notes & text..."
+                    className="w-full pl-6 pr-2 py-1 rounded border text-[11px] skewl-surface-soft focus:outline-none focus:border-[var(--accent-gold)]"
+                    style={{ borderColor: 'var(--border-subtle)' }}
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-1 skewl-plaque p-0.5 text-[10px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setQuickNotesCourseFilter('all')}
+                    className={`py-0.5 rounded ${
+                      quickNotesCourseFilter === 'all' ? 'skewl-accent-bg text-white' : 'opacity-75'
+                    }`}
+                  >
+                    All Notes
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setQuickNotesCourseFilter('current')}
+                    className={`py-0.5 rounded truncate px-1 ${
+                      quickNotesCourseFilter === 'current' ? 'skewl-accent-bg text-white' : 'opacity-75'
+                    }`}
+                  >
+                    {padCourseId
+                      ? availableCourses.find((c) => c.id === padCourseId)?.code ?? 'Course'
+                      : 'General'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-1.5 space-y-1">
+                {quickNotesFiltered.length === 0 ? (
+                  <div className="p-4 text-center text-[11px] opacity-60 font-mono-eng">
+                    No saved notes match yet. Start sketching or click + New.
+                  </div>
+                ) : (
+                  quickNotesFiltered.map((note) => {
+                    const isCurrent = note.id === padId;
+                    const noteColor = note.courseAccentHex ?? 'var(--accent-gold)';
+                    return (
+                      <div
+                        key={note.id}
+                        className={`group flex items-start gap-1.5 p-2 rounded-lg border cursor-pointer transition-colors ${
+                          isCurrent
+                            ? 'skewl-surface-soft'
+                            : 'border-transparent hover:bg-black/10'
+                        }`}
+                        style={isCurrent ? { borderColor: 'var(--accent-gold)' } : undefined}
+                        onClick={() => {
+                          if (isCurrent) return;
+                          flushAutoSaveIfDirty();
+                          onSelectSavedPad?.(note);
+                        }}
+                      >
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-1">
+                            {note.pinned && (
+                              <Pin className="w-2.5 h-2.5 shrink-0" style={{ color: 'var(--accent-gold)' }} />
+                            )}
+                            <span className="text-[11px] font-bold truncate">
+                              {note.title || 'Untitled Note'}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 flex items-center gap-1.5 text-[10px] font-mono-eng opacity-70">
+                            <span
+                              className="inline-block w-1.5 h-1.5 rounded-full shrink-0"
+                              style={{ backgroundColor: noteColor }}
+                            />
+                            <span className="truncate">{note.courseCode ?? 'General'}</span>
+                            <span>·</span>
+                            <span>{note.pages.length}p</span>
+                          </div>
+                        </div>
+                        {onDeleteSavedPad && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDeleteFromQuickList(note.id);
+                            }}
+                            title="Move note to Recently Deleted"
+                            className="opacity-0 group-hover:opacity-80 hover:!opacity-100 p-1 rounded hover:bg-black/10 shrink-0"
+                            style={{ color: 'var(--accent-terracotta)' }}
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </aside>
+          )}
+
+          <div
+            className={`flex-1 min-w-0 min-h-0 flex overflow-hidden ${
+              activeToolkit === 'code-trace' && codeViewMode === 'split'
+                ? !isStandalone && dockMode === 'bottom'
+                  ? 'flex-row'
+                  : 'flex-col'
                 : 'flex-col'
-              : 'flex-col'
-          }`}
-        >
-          {courseMode === 'code-trace' && codeViewMode !== 'ink' && (
+            }`}
+          >
+          {activeToolkit === 'code-trace' && codeViewMode !== 'ink' && (
             <div
               className={
                 codeViewMode === 'workbench'
                   ? 'flex-1 min-h-0 overflow-hidden flex flex-col'
-                  : dockMode === 'bottom'
+                  : !isStandalone && dockMode === 'bottom'
                     ? 'w-[46%] min-w-[290px] h-full border-r overflow-hidden flex flex-col'
                     : 'h-[47%] min-h-[220px] border-b overflow-hidden flex flex-col'
               }
@@ -3936,7 +5510,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
             </div>
           )}
 
-          {(courseMode !== 'code-trace' || codeViewMode !== 'workbench') && (
+          {(activeToolkit !== 'code-trace' || codeViewMode !== 'workbench') && (
             <div className="relative flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden">
           <div
             ref={viewportRef}
@@ -3947,6 +5521,16 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
             onPointerUpCapture={handleViewportPointerUpCapture}
             onPointerCancelCapture={handleViewportPointerUpCapture}
             onPointerLeave={() => setActiveSnapIndicator(null)}
+            onDragOver={(e) => {
+              if (e.dataTransfer.types.includes('Files')) e.preventDefault();
+            }}
+            onDrop={(e) => {
+              const files = Array.from(e.dataTransfer.files);
+              const imgFile = files.find((f) => f.type.startsWith('image/'));
+              if (!imgFile) return;
+              e.preventDefault();
+              void handleInsertImageBlob(imgFile, pageIdx);
+            }}
             className="relative flex-1 min-h-0 w-full select-none overflow-auto"
             style={{
               backgroundColor: isDarkPaper ? '#120F0C' : '#E8E3D9',
@@ -3982,7 +5566,8 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
                       isActivePage={isCur}
                       showPageHeader={showAllPagesStack && pages.length > 1}
                       flipAnimClass={scrollMode === 'paged' && pagedStyle === 'flip' && isCur ? flipAnimClass : ''}
-                      courseMode={courseMode}
+                      courseMode={activeToolkit === 'code-trace' ? 'code-trace' : 'circuit'}
+                      activeToolkit={activeToolkit}
                       draggingStampKind={
                         draggingStamp && draggingStamp.targetPageIdx === idx ? draggingStamp.kind : null
                       }
@@ -3999,6 +5584,9 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
                       visibleSnapNodes={isCur ? visibleSnapNodes : []}
                       selectedCompId={isCur ? selectedCompId : null}
                       selectedWireId={isCur ? selectedWireId : null}
+                      selectedTextBoxId={isCur ? selectedTextBoxId : null}
+                      editingTextBoxId={isCur ? editingTextBoxId : null}
+                      selectedImageId={isCur ? selectedImageId : null}
                       selectedGroup={isCur ? selectedGroup : null}
                       marqueeRect={marqueeDrag && marqueeDrag.pageIdx === idx ? marqueeDrag : null}
                       eraserDiameter={eraserDiameter}
@@ -4021,9 +5609,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
                           els?.committedCanvas?.getBoundingClientRect() ??
                           els?.stageEl?.getBoundingClientRect();
                         if (!rect) {
-                          setSelectedCompId(null);
-                          setSelectedWireId(null);
-                          setSelectedGroup(null);
+                          clearAllSelections();
                           checkDoubleTapBlankToPen(pi, ev.clientX, ev.clientY);
                           return;
                         }
@@ -4094,36 +5680,66 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
                           const finalBounds = curBounds;
                           cleanup();
 
+                          const pgSnap = pages[pi] ?? currentPage;
+
                           if (!didDrag) {
-                            setSelectedCompId(null);
-                            setSelectedWireId(null);
-                            setSelectedGroup(null);
+                            const hitStroke = findStrokeAtPoint(
+                              { x: startCanvasX, y: startCanvasY },
+                              pgSnap.strokes,
+                              10,
+                            );
+                            if (hitStroke?.id) {
+                              clearAllSelections();
+                              setSelectedGroup({
+                                compIds: [],
+                                wireIds: [],
+                                strokeIds: [hitStroke.id],
+                                textBoxIds: [],
+                                imageIds: [],
+                                bounds: getCircuitGroupBounds([], [], pgSnap, [hitStroke.id], [], []),
+                              });
+                              return;
+                            }
+                            clearAllSelections();
                             checkDoubleTapBlankToPen(pi, upEv.clientX, upEv.clientY);
                             return;
                           }
 
-                          const pgSnap = pages[pi] ?? currentPage;
-                          const { compIds, wireIds } = findItemsInMarqueeRect(pgSnap, finalBounds);
-                          if (compIds.length === 1 && wireIds.length === 0) {
+                          const { compIds, wireIds, strokeIds, textBoxIds, imageIds } =
+                            findItemsInMarqueeRect(pgSnap, finalBounds);
+                          const total =
+                            compIds.length +
+                            wireIds.length +
+                            strokeIds.length +
+                            textBoxIds.length +
+                            imageIds.length;
+                          clearAllSelections();
+                          if (total === 0) return;
+
+                          if (compIds.length === 1 && total === 1) {
                             setSelectedCompId(compIds[0]);
-                            setSelectedWireId(null);
-                            setSelectedGroup(null);
-                          } else if (compIds.length === 0 && wireIds.length === 1) {
-                            setSelectedCompId(null);
+                          } else if (wireIds.length === 1 && total === 1) {
                             setSelectedWireId(wireIds[0]);
-                            setSelectedGroup(null);
-                          } else if (compIds.length > 0 || wireIds.length > 0) {
-                            setSelectedCompId(null);
-                            setSelectedWireId(null);
+                          } else if (textBoxIds.length === 1 && total === 1) {
+                            setSelectedTextBoxId(textBoxIds[0]);
+                          } else if (imageIds.length === 1 && total === 1) {
+                            setSelectedImageId(imageIds[0]);
+                          } else {
                             setSelectedGroup({
                               compIds,
                               wireIds,
-                              bounds: getCircuitGroupBounds(compIds, wireIds, pgSnap),
+                              strokeIds,
+                              textBoxIds,
+                              imageIds,
+                              bounds: getCircuitGroupBounds(
+                                compIds,
+                                wireIds,
+                                pgSnap,
+                                strokeIds,
+                                textBoxIds,
+                                imageIds,
+                              ),
                             });
-                          } else {
-                            setSelectedCompId(null);
-                            setSelectedWireId(null);
-                            setSelectedGroup(null);
                           }
                         };
 
@@ -4144,14 +5760,20 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
                         if (selectedGroup && selectedGroup.wireIds.includes(wireId)) {
                           handleStartGroupMove(pi, selectedGroup, ev);
                         } else {
+                          clearAllSelections();
                           setSelectedWireId(wireId);
-                          setSelectedCompId(null);
-                          setSelectedGroup(null);
                         }
                       }}
                       onComponentPointerDown={handleStartComponentMove}
                       onGroupPointerDown={handleStartGroupMove}
                       onGroupResizePointerDown={handleGroupResizeStart}
+                      onTextBoxPointerDown={handleStartTextBoxMove}
+                      onTextBoxDoubleClick={handleTextBoxDoubleClick}
+                      onTextBoxChangeText={handleTextBoxChangeText}
+                      onTextBoxFinishEdit={handleTextBoxFinishEdit}
+                      onTextBoxResizePointerDown={handleStartTextBoxResize}
+                      onImagePointerDown={handleStartImageMove}
+                      onImageResizePointerDown={handleStartImageResize}
                     />
                   );
                 })}
@@ -4196,7 +5818,7 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
           )}
 
           {/* Contextual Selection Pill */}
-          {(selectedGroup || selectedComp || selectedWire) && (
+          {(selectedGroup || selectedComp || selectedWire || selectedTextBox || selectedImage) && (
             <div
               onPointerDown={(e) => e.stopPropagation()}
               className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 skewl-card px-2.5 py-1.5 flex flex-wrap items-center gap-2 text-[11px] shadow-lg max-w-[94%]"
@@ -4205,42 +5827,86 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
               {selectedGroup ? (
                 <>
                   <span className="font-mono-eng font-bold" style={{ color: 'var(--accent-gold)' }}>
-                    Circuit ({selectedGroup.compIds.length}p · {selectedGroup.wireIds.length}w)
+                    Selection (
+                    {[
+                      (selectedGroup.strokeIds?.length ?? 0) > 0
+                        ? `${selectedGroup.strokeIds?.length}s`
+                        : '',
+                      (selectedGroup.textBoxIds?.length ?? 0) > 0
+                        ? `${selectedGroup.textBoxIds?.length}t`
+                        : '',
+                      (selectedGroup.imageIds?.length ?? 0) > 0
+                        ? `${selectedGroup.imageIds?.length}img`
+                        : '',
+                      selectedGroup.compIds.length > 0 ? `${selectedGroup.compIds.length}p` : '',
+                      selectedGroup.wireIds.length > 0 ? `${selectedGroup.wireIds.length}w` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                    )
                   </span>
+                  {(selectedGroup.strokeIds?.length ?? 0) > 0 && (
+                    <div className="flex items-center gap-1 border-x px-1.5" style={{ borderColor: 'var(--border-subtle)' }}>
+                      {inkPalette.slice(0, 5).map((ink) => (
+                        <button
+                          key={ink.id}
+                          type="button"
+                          title={`Recolor strokes (${ink.label})`}
+                          onClick={() => {
+                            const sIds = selectedGroup.strokeIds ?? [];
+                            pushPageSnapshot((pg) =>
+                              recolorSelectedStrokes(pg, sIds, ink.id, ink.hex),
+                            );
+                          }}
+                          style={{ backgroundColor: ink.hex }}
+                          className="w-4 h-4 rounded-full border border-black/30 hover:scale-110 transition-transform"
+                        />
+                      ))}
+                    </div>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
+                      const sIds = selectedGroup.strokeIds ?? [];
+                      const tIds = selectedGroup.textBoxIds ?? [];
+                      const iIds = selectedGroup.imageIds ?? [];
                       const dup = duplicateCircuitGroup(
                         currentPage,
                         selectedGroup.compIds,
                         selectedGroup.wireIds,
                         GRID_SIZE * 2,
                         GRID_SIZE * 2,
+                        sIds,
+                        tIds,
+                        iIds,
                       );
                       pushPageSnapshot(() => dup.nextPage);
                       setSelectedGroup({
                         compIds: dup.newCompIds,
                         wireIds: dup.newWireIds,
+                        strokeIds: dup.newStrokeIds,
+                        textBoxIds: dup.newTextBoxIds,
+                        imageIds: dup.newImageIds,
                         bounds: getCircuitGroupBounds(
                           dup.newCompIds,
                           dup.newWireIds,
                           dup.nextPage,
+                          dup.newStrokeIds,
+                          dup.newTextBoxIds,
+                          dup.newImageIds,
                         ),
                       });
                     }}
                     className="inline-flex items-center gap-1 px-2 py-0.5 skewl-tactile-btn skewl-surface font-bold"
-                    title="Copy selection (Ctrl+C)"
+                    title="Duplicate selection (Ctrl+C / Ctrl+V)"
                   >
                     <Copy className="w-3 h-3" style={{ color: 'var(--accent)' }} />
-                    <span>Copy Circuit</span>
+                    <span>Duplicate</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => {
-                      pushPageSnapshot((pg) =>
-                        deleteCircuitGroup(pg, selectedGroup.compIds, selectedGroup.wireIds),
-                      );
-                      setSelectedGroup(null);
+                      handleDeleteSelection();
                     }}
                     className="inline-flex items-center gap-1 px-2 py-0.5 skewl-tactile-btn skewl-surface font-bold"
                     style={{ color: 'var(--accent-terracotta)' }}
@@ -4255,6 +5921,169 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
                     className="px-2 py-0.5 skewl-tactile-btn skewl-surface font-bold opacity-80"
                   >
                     Done
+                  </button>
+                </>
+              ) : selectedTextBox ? (
+                <>
+                  <span className="font-mono-eng font-bold" style={{ color: 'var(--accent-gold)' }}>
+                    Text
+                  </span>
+                  <div className="flex items-center gap-0.5 skewl-plaque p-0.5 text-[10px] font-bold">
+                    {(
+                      [
+                        ['plain', 'Plain'],
+                        ['heading', 'Heading'],
+                        ['callout', 'Callout'],
+                      ] as const
+                    ).map(([stId, stLbl]) => (
+                      <button
+                        key={stId}
+                        type="button"
+                        onClick={() => {
+                          pushPageSnapshot((pg) => ({
+                            ...pg,
+                            textBoxes: (pg.textBoxes ?? []).map((tb) =>
+                              tb.id === selectedTextBox.id ? { ...tb, style: stId } : tb,
+                            ),
+                          }));
+                        }}
+                        className={`px-1.5 py-0.5 rounded ${
+                          (selectedTextBox.style ?? 'plain') === stId
+                            ? 'skewl-accent-bg text-white'
+                            : 'opacity-75'
+                        }`}
+                      >
+                        {stLbl}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-0.5 skewl-plaque p-0.5 text-[10px] font-mono-eng font-bold">
+                    {(
+                      [
+                        ['S', 13],
+                        ['M', 16],
+                        ['L', 20],
+                        ['XL', 26],
+                      ] as const
+                    ).map(([szLbl, szPx]) => (
+                      <button
+                        key={szLbl}
+                        type="button"
+                        onClick={() => {
+                          pushPageSnapshot((pg) => ({
+                            ...pg,
+                            textBoxes: (pg.textBoxes ?? []).map((tb) =>
+                              tb.id === selectedTextBox.id ? { ...tb, fontSize: szPx } : tb,
+                            ),
+                          }));
+                        }}
+                        className={`px-1.5 py-0.5 rounded ${
+                          selectedTextBox.fontSize === szPx ? 'skewl-accent-bg text-white' : 'opacity-75'
+                        }`}
+                      >
+                        {szLbl}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      pushPageSnapshot((pg) => ({
+                        ...pg,
+                        textBoxes: (pg.textBoxes ?? []).map((tb) =>
+                          tb.id === selectedTextBox.id ? { ...tb, bold: !tb.bold } : tb,
+                        ),
+                      }));
+                    }}
+                    className={`px-1.5 py-0.5 rounded border text-[10px] font-bold ${
+                      selectedTextBox.bold ? 'skewl-accent-bg text-white border-transparent' : 'skewl-surface'
+                    }`}
+                    title="Toggle bold"
+                  >
+                    B
+                  </button>
+                  <div className="flex items-center gap-1">
+                    {inkPalette.slice(0, 5).map((ink) => (
+                      <button
+                        key={ink.id}
+                        type="button"
+                        title={ink.label}
+                        onClick={() => {
+                          pushPageSnapshot((pg) => ({
+                            ...pg,
+                            textBoxes: (pg.textBoxes ?? []).map((tb) =>
+                              tb.id === selectedTextBox.id
+                                ? { ...tb, inkId: ink.id, color: ink.hex }
+                                : tb,
+                            ),
+                          }));
+                        }}
+                        style={{
+                          backgroundColor: ink.hex,
+                          outline:
+                            selectedTextBox.color === ink.hex
+                              ? '2px solid var(--accent-gold)'
+                              : 'none',
+                          outlineOffset: '1px',
+                        }}
+                        className="w-4 h-4 rounded-full border border-black/30"
+                      />
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      textEditUndoPushedRef.current = null;
+                      setEditingTextBoxId(selectedTextBox.id);
+                    }}
+                    className="px-2 py-0.5 skewl-tactile-btn skewl-surface font-bold"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteSelection()}
+                    className="p-1 skewl-tactile-btn skewl-surface font-bold"
+                    style={{ color: 'var(--accent-terracotta)' }}
+                    title="Delete text box"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </>
+              ) : selectedImage ? (
+                <>
+                  <span className="font-mono-eng font-bold" style={{ color: 'var(--accent-gold)' }}>
+                    Image ({Math.round(selectedImage.width)}×{Math.round(selectedImage.height)})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const clone: ScratchImageItem = {
+                        ...selectedImage,
+                        id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                        x: selectedImage.x + 24,
+                        y: selectedImage.y + 24,
+                      };
+                      pushPageSnapshot((pg) => ({
+                        ...pg,
+                        images: [...(pg.images ?? []), clone],
+                      }));
+                      setSelectedImageId(clone.id);
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 skewl-tactile-btn skewl-surface font-bold"
+                  >
+                    <Copy className="w-3 h-3" style={{ color: 'var(--accent)' }} />
+                    <span>Duplicate</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteSelection()}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 skewl-tactile-btn skewl-surface font-bold"
+                    style={{ color: 'var(--accent-terracotta)' }}
+                    title="Delete image"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>Delete</span>
                   </button>
                 </>
               ) : selectedComp ? (
@@ -4382,10 +6211,11 @@ export const ScratchPad: React.FC<ScratchPadProps> = ({
           )}
         </div>
           )}
+          </div>
         </div>
 
         {/* Floating Resize Handles */}
-        {dockMode === 'float' && (
+        {!isStandalone && dockMode === 'float' && (
           <>
             <div
               onPointerDown={(e) => handleFloatResizeStart({ right: true }, e)}

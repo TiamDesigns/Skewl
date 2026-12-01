@@ -12,7 +12,10 @@ export type PaperPattern = 'grid' | 'lined' | 'dot' | 'blank';
 export type PaperTone = 'light' | 'dark';
 export type PaperTonePref = 'auto' | 'light' | 'dark';
 export type ScratchPadDock = 'right' | 'left' | 'bottom' | 'top' | 'float';
-export type ScratchToolKind = 'pen' | 'wire' | 'highlighter' | 'eraser' | 'select';
+export type ScratchToolKind = 'pen' | 'wire' | 'highlighter' | 'eraser' | 'select' | 'text';
+export type PenStyle = 'fountain' | 'ballpoint' | 'pencil' | 'marker';
+export type EraserMode = 'stroke' | 'area';
+export type ScratchToolkitId = 'none' | 'circuit' | 'code-trace' | 'math';
 export type ScratchScrollMode = 'paged' | 'infinite';
 export type ScratchScrollDirection = 'vertical' | 'horizontal';
 export type ScratchPagedStyle = 'scroll' | 'flip';
@@ -46,7 +49,16 @@ export type TraceStampKind =
   | 'array-trace'
   | 'flow-box';
 
-export type ScratchStampKind = CircuitStampKind | TraceStampKind;
+export type MathStampKind =
+  | 'xy-axes'
+  | 'quadrant-1'
+  | 'polar-grid'
+  | 'unit-circle'
+  | 'number-line'
+  | 'matrix-grid'
+  | 'table-2col';
+
+export type ScratchStampKind = CircuitStampKind | TraceStampKind | MathStampKind;
 
 export function isTraceStampKind(kind: ScratchStampKind): kind is TraceStampKind {
   return (
@@ -58,6 +70,22 @@ export function isTraceStampKind(kind: ScratchStampKind): kind is TraceStampKind
     kind === 'array-trace' ||
     kind === 'flow-box'
   );
+}
+
+export function isMathStampKind(kind: ScratchStampKind): kind is MathStampKind {
+  return (
+    kind === 'xy-axes' ||
+    kind === 'quadrant-1' ||
+    kind === 'polar-grid' ||
+    kind === 'unit-circle' ||
+    kind === 'number-line' ||
+    kind === 'matrix-grid' ||
+    kind === 'table-2col'
+  );
+}
+
+export function isTemplateStampKind(kind: ScratchStampKind): kind is TraceStampKind | MathStampKind {
+  return isTraceStampKind(kind) || isMathStampKind(kind);
 }
 
 export function getTraceStampHalfBox(kind: TraceStampKind): { halfW: number; halfH: number } {
@@ -79,6 +107,32 @@ export function getTraceStampHalfBox(kind: TraceStampKind): { halfW: number; hal
   }
 }
 
+export function getMathStampHalfBox(kind: MathStampKind): { halfW: number; halfH: number } {
+  switch (kind) {
+    case 'xy-axes':
+      return { halfW: 96, halfH: 96 };
+    case 'quadrant-1':
+      return { halfW: 96, halfH: 84 };
+    case 'polar-grid':
+      return { halfW: 84, halfH: 84 };
+    case 'unit-circle':
+      return { halfW: 84, halfH: 84 };
+    case 'number-line':
+      return { halfW: 120, halfH: 24 };
+    case 'matrix-grid':
+      return { halfW: 72, halfH: 54 };
+    case 'table-2col':
+      return { halfW: 84, halfH: 60 };
+  }
+}
+
+export function getTemplateStampHalfBox(kind: TraceStampKind | MathStampKind): {
+  halfW: number;
+  halfH: number;
+} {
+  return isTraceStampKind(kind) ? getTraceStampHalfBox(kind) : getMathStampHalfBox(kind);
+}
+
 export interface StrokePoint {
   x: number;
   y: number;
@@ -86,7 +140,9 @@ export interface StrokePoint {
 }
 
 export interface Stroke {
+  id?: string;
   tool: 'pen' | 'highlighter' | 'eraser';
+  penStyle?: PenStyle;
   inkId?: string;
   color: string;
   width: number;
@@ -115,18 +171,53 @@ export interface PlacedComponent {
   labelLocked?: boolean;
 }
 
+export interface ScratchTextBox {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  text: string;
+  fontSize: number;
+  bold?: boolean;
+  italic?: boolean;
+  align?: 'left' | 'center' | 'right';
+  inkId?: string;
+  color?: string;
+  style?: 'plain' | 'heading' | 'callout';
+}
+
+export interface ScratchImageItem {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  dataUrl: string;
+  caption?: string;
+}
+
 export interface ScratchPageData {
   strokes: Stroke[];
   components: PlacedComponent[];
   wires?: ScratchWire[];
+  textBoxes?: ScratchTextBox[];
+  images?: ScratchImageItem[];
 }
 
 export interface SavedScratchpad {
   id: string;
   title: string;
   updatedAt: number;
+  createdAt?: number;
   contextLabel?: string;
+  courseId?: string | null;
+  courseCode?: string;
+  courseTitle?: string;
+  courseAccentHex?: string;
   courseMode?: 'circuit' | 'code-trace';
+  toolkit?: ScratchToolkitId;
+  pinned?: boolean;
+  tags?: string[];
   pattern: PaperPattern;
   tone: PaperTone;
   pages: ScratchPageData[];
@@ -143,6 +234,8 @@ export interface ScratchpadPreferences {
   tonePref: PaperTonePref;
   snapToGrid: boolean;
   defaultPenOnly: boolean;
+  defaultPenStyle: PenStyle;
+  defaultEraserMode: EraserMode;
   scrollMode: ScratchScrollMode;
   scrollDirection: ScratchScrollDirection;
   pagedStyle: ScratchPagedStyle;
@@ -159,6 +252,8 @@ export const DEFAULT_SCRATCHPAD_PREFS: ScratchpadPreferences = {
   tonePref: 'auto',
   snapToGrid: true,
   defaultPenOnly: false,
+  defaultPenStyle: 'fountain',
+  defaultEraserMode: 'stroke',
   scrollMode: 'paged',
   scrollDirection: 'vertical',
   pagedStyle: 'scroll',
@@ -176,6 +271,10 @@ export const LIGHT_INKS = [
   { id: 'terracotta', label: 'Terracotta', hex: '#C85A48' },
   { id: 'gold', label: 'Brass', hex: '#B87B1E' },
   { id: 'cobalt', label: 'Cobalt', hex: '#2563EB' },
+  { id: 'yellow', label: 'Highlighter Yellow', hex: '#EAB308' },
+  { id: 'violet', label: 'Violet', hex: '#7C3AED' },
+  { id: 'teal', label: 'Teal', hex: '#0D9488' },
+  { id: 'magenta', label: 'Rose', hex: '#DB2777' },
 ] as const;
 
 export const DARK_INKS = [
@@ -184,6 +283,10 @@ export const DARK_INKS = [
   { id: 'terracotta', label: 'Coral', hex: '#F27D6A' },
   { id: 'gold', label: 'Amber', hex: '#EAB354' },
   { id: 'cobalt', label: 'Sky', hex: '#60A5FA' },
+  { id: 'yellow', label: 'Lemon Glow', hex: '#FACC15' },
+  { id: 'violet', label: 'Lavender', hex: '#C084FC' },
+  { id: 'teal', label: 'Aqua', hex: '#2DD4BF' },
+  { id: 'magenta', label: 'Blossom', hex: '#F472B6' },
 ] as const;
 
 export const CIRCUIT_STAMP_META: Array<{
@@ -219,12 +322,27 @@ export const TRACE_STAMP_META: Array<{
   { kind: 'flow-box', name: 'Control-Flow / State Decision Box', shortLabel: 'Flow', defaultLabel: 'branch?' },
 ];
 
+export const MATH_STAMP_META: Array<{
+  kind: MathStampKind;
+  name: string;
+  shortLabel: string;
+  defaultLabel: string;
+}> = [
+  { kind: 'xy-axes', name: 'XY Coordinate Axes (-4..4)', shortLabel: 'XY', defaultLabel: 'y(x)' },
+  { kind: 'quadrant-1', name: 'Quadrant I Graph Axes (0..6)', shortLabel: 'Q1', defaultLabel: 'Graph' },
+  { kind: 'polar-grid', name: 'Polar Coordinate Grid', shortLabel: 'Polar', defaultLabel: 'r(θ)' },
+  { kind: 'unit-circle', name: 'Unit Circle (cos, sin)', shortLabel: 'Unit ○', defaultLabel: 'Unit Circle' },
+  { kind: 'number-line', name: 'Number Line & Intervals', shortLabel: 'NumLine', defaultLabel: 'x' },
+  { kind: 'matrix-grid', name: '3×3 Matrix Brackets Grid', shortLabel: 'Matrix', defaultLabel: 'A =' },
+  { kind: 'table-2col', name: '2-Column x / f(x) Data Table', shortLabel: 'Table', defaultLabel: 'x | y' },
+];
+
 export const ALL_SCRATCH_STAMP_META: Array<{
   kind: ScratchStampKind;
   name: string;
   shortLabel: string;
   defaultLabel: string;
-}> = [...CIRCUIT_STAMP_META, ...TRACE_STAMP_META];
+}> = [...CIRCUIT_STAMP_META, ...TRACE_STAMP_META, ...MATH_STAMP_META];
 
 export function snapToGrid(value: number, gridSize = GRID_SIZE): number {
   return Math.round(value / gridSize) * gridSize;
@@ -244,7 +362,7 @@ function rotatePoint(pt: WirePoint, rotation: 0 | 90 | 180 | 270): WirePoint {
 }
 
 export function getLocalComponentTerminals(kind: ScratchStampKind): WirePoint[] {
-  if (isTraceStampKind(kind)) {
+  if (isTemplateStampKind(kind)) {
     return [];
   }
   if (kind === 'ground' || kind === 'node') {
@@ -267,8 +385,8 @@ export function getComponentLabelPlacement(
   kind: ScratchStampKind,
   rotation: 0 | 90 | 180 | 270,
 ): { dx: number; dy: number; textAnchor: 'start' | 'middle' | 'end' } {
-  if (isTraceStampKind(kind)) {
-    const { halfW, halfH } = getTraceStampHalfBox(kind);
+  if (isTemplateStampKind(kind)) {
+    const { halfH } = getTemplateStampHalfBox(kind);
     switch (rotation) {
       case 90:
         return { dx: halfH + 8, dy: 4, textAnchor: 'start' };
@@ -279,7 +397,6 @@ export function getComponentLabelPlacement(
       default:
         return { dx: 0, dy: -(halfH + 7), textAnchor: 'middle' };
     }
-    void halfW;
   }
   if (kind === 'ground') {
     switch (rotation) {
@@ -699,12 +816,26 @@ export function drawWireToCanvas(
   ctx.restore();
 }
 
+function getPenWidthFactor(penStyle: PenStyle | undefined, pressure: number): number {
+  switch (penStyle) {
+    case 'ballpoint':
+      return 0.88 + 0.2 * pressure;
+    case 'pencil':
+      return 0.6 + 0.55 * pressure;
+    case 'marker':
+      return 1.45;
+    case 'fountain':
+    default:
+      return 0.55 + 0.9 * pressure;
+  }
+}
+
 export function drawSmoothStroke(
   ctx: CanvasRenderingContext2D,
   stroke: Stroke,
   tone: PaperTone,
 ): void {
-  const { points, tool, width } = stroke;
+  const { points, tool, width, penStyle } = stroke;
   if (points.length === 0) return;
 
   const color = resolveStrokeColor(stroke, tone);
@@ -723,6 +854,9 @@ export function drawSmoothStroke(
     ctx.fillStyle = color;
   } else {
     ctx.globalCompositeOperation = 'source-over';
+    if (penStyle === 'pencil') {
+      ctx.globalAlpha = 0.72;
+    }
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
   }
@@ -730,7 +864,8 @@ export function drawSmoothStroke(
   const baseW = tool === 'eraser' ? width * 4 : tool === 'highlighter' ? width * 3.8 : width;
 
   if (points.length === 1) {
-    const r = Math.max(0.8, (baseW * (tool === 'pen' ? 0.55 + 0.9 * points[0].p : 1)) / 2);
+    const factor = tool === 'pen' ? getPenWidthFactor(penStyle, points[0].p) : 1;
+    const r = Math.max(0.8, (baseW * factor) / 2);
     ctx.beginPath();
     ctx.arc(points[0].x, points[0].y, r, 0, Math.PI * 2);
     ctx.fill();
@@ -751,7 +886,7 @@ export function drawSmoothStroke(
           ? p1
           : { x: (p0.x + p1.x) / 2, y: (p0.y + p1.y) / 2, p: (p0.p + p1.p) / 2 };
 
-      const wFactor = 0.55 + 0.9 * ((p0.p + p1.p) / 2);
+      const wFactor = getPenWidthFactor(penStyle, (p0.p + p1.p) / 2);
       ctx.lineWidth = Math.max(1, baseW * wFactor);
       ctx.beginPath();
       ctx.moveTo(prevMid.x, prevMid.y);
@@ -785,7 +920,7 @@ export function drawIncrementalPenSegment(
   fromIdx: number,
   tone: PaperTone,
 ): void {
-  const { points, tool, width } = stroke;
+  const { points, tool, width, penStyle } = stroke;
   if (points.length === 0) return;
 
   const color = resolveStrokeColor(stroke, tone);
@@ -806,12 +941,16 @@ export function drawIncrementalPenSegment(
     ctx.fillStyle = color;
   } else {
     ctx.globalCompositeOperation = 'source-over';
+    if (penStyle === 'pencil') {
+      ctx.globalAlpha = 0.72;
+    }
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
   }
 
   if (points.length === 1 || fromIdx === 0) {
-    const r = Math.max(0.8, (baseW * (tool === 'pen' ? 0.55 + 0.9 * points[0].p : 1)) / 2);
+    const factor = tool === 'pen' ? getPenWidthFactor(penStyle, points[0].p) : 1;
+    const r = Math.max(0.8, (baseW * factor) / 2);
     ctx.beginPath();
     ctx.arc(points[0].x, points[0].y, r, 0, Math.PI * 2);
     ctx.fill();
@@ -825,7 +964,7 @@ export function drawIncrementalPenSegment(
   for (let i = startI; i < points.length; i++) {
     const p0 = points[i - 1];
     const p1 = points[i];
-    const wFactor = tool === 'pen' ? 0.55 + 0.9 * ((p0.p + p1.p) / 2) : 1;
+    const wFactor = tool === 'pen' ? getPenWidthFactor(penStyle, (p0.p + p1.p) / 2) : 1;
     ctx.lineWidth = Math.max(1, baseW * wFactor);
     ctx.beginPath();
     ctx.moveTo(p0.x, p0.y);
@@ -1191,6 +1330,217 @@ export function drawCircuitStampToCanvas(
       ctx.moveTo(0, h / 2);
       ctx.lineTo(0, h / 2 + 8);
       ctx.stroke();
+      break;
+    }
+    case 'xy-axes': {
+      const span = 88;
+      ctx.save();
+      ctx.globalAlpha = 0.22;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (const t of [-72, -48, -24, 24, 48, 72]) {
+        ctx.moveTo(t, -span + 6);
+        ctx.lineTo(t, span - 6);
+        ctx.moveTo(-span + 6, t);
+        ctx.lineTo(span - 6, t);
+      }
+      ctx.stroke();
+      ctx.restore();
+      ctx.beginPath();
+      ctx.moveTo(-span, 0);
+      ctx.lineTo(span, 0);
+      ctx.moveTo(span - 7, -4);
+      ctx.lineTo(span, 0);
+      ctx.lineTo(span - 7, 4);
+      ctx.moveTo(0, span);
+      ctx.lineTo(0, -span);
+      ctx.moveTo(-4, -span + 7);
+      ctx.lineTo(0, -span);
+      ctx.lineTo(4, -span + 7);
+      for (const t of [-72, -48, -24, 24, 48, 72]) {
+        ctx.moveTo(t, -3.5);
+        ctx.lineTo(t, 3.5);
+        ctx.moveTo(-3.5, t);
+        ctx.lineTo(3.5, t);
+      }
+      ctx.stroke();
+      ctx.font = 'bold 10px monospace';
+      ctx.fillStyle = accent;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('x', span - 5, 11);
+      ctx.fillText('y', 10, -span + 6);
+      break;
+    }
+    case 'quadrant-1': {
+      const ox = -76;
+      const oy = 64;
+      ctx.save();
+      ctx.globalAlpha = 0.22;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let i = 1; i <= 6; i++) {
+        const gx = ox + i * 24;
+        const gy = oy - i * 22;
+        ctx.moveTo(gx, oy);
+        ctx.lineTo(gx, oy - 132);
+        ctx.moveTo(ox, gy);
+        ctx.lineTo(ox + 156, gy);
+      }
+      ctx.stroke();
+      ctx.restore();
+      ctx.beginPath();
+      ctx.moveTo(ox - 8, oy);
+      ctx.lineTo(ox + 162, oy);
+      ctx.moveTo(ox + 155, oy - 4);
+      ctx.lineTo(ox + 162, oy);
+      ctx.lineTo(ox + 155, oy + 4);
+      ctx.moveTo(ox, oy + 8);
+      ctx.lineTo(ox, oy - 138);
+      ctx.moveTo(ox - 4, oy - 131);
+      ctx.lineTo(ox, oy - 138);
+      ctx.lineTo(ox + 4, oy - 131);
+      ctx.stroke();
+      ctx.font = 'bold 10px monospace';
+      ctx.fillStyle = accent;
+      ctx.fillText('0', ox - 11, oy + 10);
+      ctx.fillText('x', ox + 154, oy + 11);
+      ctx.fillText('y', ox - 12, oy - 132);
+      break;
+    }
+    case 'polar-grid': {
+      ctx.save();
+      ctx.lineWidth = 1.2;
+      for (const r of [24, 48, 72]) {
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 0.55;
+      ctx.beginPath();
+      ctx.moveTo(-78, 0);
+      ctx.lineTo(78, 0);
+      ctx.moveTo(0, -78);
+      ctx.lineTo(0, 78);
+      const d = Math.round(74 * Math.SQRT1_2);
+      ctx.moveTo(-d, -d);
+      ctx.lineTo(d, d);
+      ctx.moveTo(-d, d);
+      ctx.lineTo(d, -d);
+      ctx.stroke();
+      ctx.restore();
+      ctx.font = 'bold 9px monospace';
+      ctx.fillStyle = accent;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('0', 79, -7);
+      ctx.fillText('π/2', 11, -78);
+      break;
+    }
+    case 'unit-circle': {
+      const r = 56;
+      ctx.beginPath();
+      ctx.moveTo(-74, 0);
+      ctx.lineTo(74, 0);
+      ctx.moveTo(68, -3.5);
+      ctx.lineTo(74, 0);
+      ctx.lineTo(68, 3.5);
+      ctx.moveTo(0, 74);
+      ctx.lineTo(0, -74);
+      ctx.moveTo(-3.5, -68);
+      ctx.lineTo(0, -74);
+      ctx.lineTo(3.5, -68);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = accent;
+      for (const [px, py] of [
+        [r, 0],
+        [0, -r],
+        [-r, 0],
+        [0, r],
+      ]) {
+        ctx.beginPath();
+        ctx.arc(px, py, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.font = 'bold 9px monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('1', r + 8, -8);
+      ctx.fillText('1', 9, -r - 8);
+      break;
+    }
+    case 'number-line': {
+      ctx.beginPath();
+      ctx.moveTo(-110, 0);
+      ctx.lineTo(110, 0);
+      ctx.moveTo(-103, -4);
+      ctx.lineTo(-110, 0);
+      ctx.lineTo(-103, 4);
+      ctx.moveTo(103, -4);
+      ctx.lineTo(110, 0);
+      ctx.lineTo(103, 4);
+      for (let x = -96; x <= 96; x += 24) {
+        const hTick = x === 0 ? 7 : 4.5;
+        ctx.moveTo(x, -hTick);
+        ctx.lineTo(x, hTick);
+      }
+      ctx.stroke();
+      ctx.font = 'bold 9px monospace';
+      ctx.fillStyle = accent;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillText('0', 0, 9);
+      break;
+    }
+    case 'matrix-grid': {
+      const bx = 60;
+      const by = 44;
+      ctx.beginPath();
+      // Left bracket
+      ctx.moveTo(-bx + 10, -by);
+      ctx.lineTo(-bx, -by);
+      ctx.lineTo(-bx, by);
+      ctx.lineTo(-bx + 10, by);
+      // Right bracket
+      ctx.moveTo(bx - 10, -by);
+      ctx.lineTo(bx, -by);
+      ctx.lineTo(bx, by);
+      ctx.lineTo(bx - 10, by);
+      ctx.stroke();
+      ctx.fillStyle = accent;
+      for (const r of [-24, 0, 24]) {
+        for (const c of [-32, 0, 32]) {
+          ctx.beginPath();
+          ctx.arc(c, r, 1.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      break;
+    }
+    case 'table-2col': {
+      const w = 168;
+      const h = 120;
+      ctx.strokeRect(-w / 2, -h / 2, w, h);
+      ctx.beginPath();
+      ctx.moveTo(0, -h / 2);
+      ctx.lineTo(0, h / 2);
+      ctx.moveTo(-w / 2, -h / 2 + 26);
+      ctx.lineTo(w / 2, -h / 2 + 26);
+      for (let row = 1; row <= 3; row++) {
+        const y = -h / 2 + 26 + row * 23.5;
+        ctx.moveTo(-w / 2, y);
+        ctx.lineTo(w / 2, y);
+      }
+      ctx.stroke();
+      ctx.font = 'bold 10px monospace';
+      ctx.fillStyle = accent;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('x', -w / 4, -h / 2 + 13);
+      ctx.fillText('f(x)', w / 4, -h / 2 + 13);
       break;
     }
   }
@@ -1698,6 +2048,95 @@ export function convertNetlistToScratchPage(
   return { strokes: [], components, wires };
 }
 
+export function inferDefaultToolkit(
+  pad: Pick<SavedScratchpad, 'toolkit' | 'courseMode' | 'courseId'>,
+): ScratchToolkitId {
+  if (
+    pad.toolkit === 'none' ||
+    pad.toolkit === 'circuit' ||
+    pad.toolkit === 'code-trace' ||
+    pad.toolkit === 'math'
+  ) {
+    return pad.toolkit;
+  }
+  if (pad.courseMode === 'code-trace' || pad.courseId === 'ceg-3136') return 'code-trace';
+  if (pad.courseMode === 'circuit' || pad.courseId === 'elg-2138') return 'circuit';
+  return 'none';
+}
+
+export function normalizeScratchpadCourseMeta(pad: SavedScratchpad): SavedScratchpad {
+  const createdAt = typeof pad.createdAt === 'number' ? pad.createdAt : pad.updatedAt;
+  const toolkit = inferDefaultToolkit(pad);
+  if (pad.courseId !== undefined) {
+    return {
+      ...pad,
+      createdAt,
+      toolkit,
+    };
+  }
+  if (pad.courseMode === 'code-trace') {
+    return {
+      ...pad,
+      createdAt,
+      courseId: 'ceg-3136',
+      courseCode: pad.courseCode ?? 'CEG 3136',
+      courseTitle: pad.courseTitle ?? 'Computer Architecture II',
+      courseAccentHex: pad.courseAccentHex ?? '#2563eb',
+      toolkit,
+    };
+  }
+  if (pad.courseMode === 'circuit' && pad.contextLabel) {
+    return {
+      ...pad,
+      createdAt,
+      courseId: 'elg-2138',
+      courseCode: pad.courseCode ?? 'ELG 2138',
+      courseTitle: pad.courseTitle ?? 'Circuit Theory I',
+      courseAccentHex: pad.courseAccentHex ?? '#e05a47',
+      toolkit,
+    };
+  }
+  return {
+    ...pad,
+    createdAt,
+    courseId: null,
+    toolkit: pad.courseMode === 'circuit' ? toolkit : 'none',
+  };
+}
+
+export function isScratchpadEmpty(pad: Pick<SavedScratchpad, 'pages'>): boolean {
+  return pad.pages.every(
+    (pg) =>
+      pg.strokes.length === 0 &&
+      pg.components.length === 0 &&
+      (pg.wires?.length ?? 0) === 0 &&
+      (pg.textBoxes?.length ?? 0) === 0 &&
+      (pg.images?.length ?? 0) === 0,
+  );
+}
+
+export function extractScratchpadSearchText(pad: SavedScratchpad): string {
+  const parts: string[] = [
+    pad.title,
+    pad.courseCode ?? '',
+    pad.courseTitle ?? '',
+    pad.contextLabel ?? '',
+    ...(pad.tags ?? []),
+  ];
+  for (const pg of pad.pages) {
+    for (const tb of pg.textBoxes ?? []) {
+      if (tb.text) parts.push(tb.text);
+    }
+    for (const comp of pg.components) {
+      if (comp.label) parts.push(comp.label);
+    }
+    for (const img of pg.images ?? []) {
+      if (img.caption) parts.push(img.caption);
+    }
+  }
+  return parts.join(' ').toLowerCase();
+}
+
 export function loadScratchpadPrefs(): ScratchpadPreferences {
   if (typeof localStorage === 'undefined') return DEFAULT_SCRATCHPAD_PREFS;
   try {
@@ -1711,7 +2150,11 @@ export function loadScratchpadPrefs(): ScratchpadPreferences {
 
 export function saveScratchpadPrefs(prefs: ScratchpadPreferences): void {
   if (typeof localStorage === 'undefined') return;
-  localStorage.setItem(SCRATCHPAD_PREFS_KEY, JSON.stringify(prefs));
+  try {
+    localStorage.setItem(SCRATCHPAD_PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // ignore storage quota errors on prefs
+  }
 }
 
 export function loadScratchpadLibrary(): SavedScratchpad[] {
@@ -1720,17 +2163,35 @@ export function loadScratchpadLibrary(): SavedScratchpad[] {
     const raw = localStorage.getItem(SCRATCHPAD_LIBRARY_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((p) => normalizeScratchpadCourseMeta(p as SavedScratchpad));
   } catch {
     return [];
   }
 }
 
-function writeLibrary(list: SavedScratchpad[]): SavedScratchpad[] {
-  if (typeof localStorage !== 'undefined') {
-    localStorage.setItem(SCRATCHPAD_LIBRARY_KEY, JSON.stringify(list));
+function writeLibrarySafe(list: SavedScratchpad[]): {
+  library: SavedScratchpad[];
+  ok: boolean;
+  error?: string;
+} {
+  if (typeof localStorage === 'undefined') {
+    return { library: list, ok: true };
   }
-  return list;
+  try {
+    localStorage.setItem(SCRATCHPAD_LIBRARY_KEY, JSON.stringify(list));
+    return { library: list, ok: true };
+  } catch (err) {
+    const msg =
+      err instanceof Error
+        ? err.message
+        : 'Storage full — could not save scratchpad (try removing large images).';
+    return { library: loadScratchpadLibrary(), ok: false, error: msg };
+  }
+}
+
+function writeLibrary(list: SavedScratchpad[]): SavedScratchpad[] {
+  return writeLibrarySafe(list).library;
 }
 
 export function pruneExpiredTrashedScratchpads(
@@ -1751,7 +2212,11 @@ export function pruneExpiredTrashedScratchpads(
 
 function writeTrash(list: TrashedScratchpad[]): TrashedScratchpad[] {
   if (typeof localStorage !== 'undefined') {
-    localStorage.setItem(SCRATCHPAD_TRASH_KEY, JSON.stringify(list));
+    try {
+      localStorage.setItem(SCRATCHPAD_TRASH_KEY, JSON.stringify(list));
+    } catch {
+      // ignore storage quota errors on trash
+    }
   }
   return list;
 }
@@ -1767,19 +2232,71 @@ export function loadTrashedScratchpads(now = Date.now()): TrashedScratchpad[] {
     if (pruned.length !== parsed.length) {
       writeTrash(pruned);
     }
-    return pruned;
+    return pruned.map((item) => ({
+      ...item,
+      pad: normalizeScratchpadCourseMeta(item.pad),
+    }));
   } catch {
     return [];
   }
 }
 
-export function saveScratchpadToLibrary(pad: SavedScratchpad): SavedScratchpad[] {
+export function saveScratchpadToLibrarySafe(pad: SavedScratchpad): {
+  library: SavedScratchpad[];
+  ok: boolean;
+  error?: string;
+} {
+  const normalized = normalizeScratchpadCourseMeta(pad);
   const existing = loadScratchpadLibrary();
-  const idx = existing.findIndex((p) => p.id === pad.id);
+  const idx = existing.findIndex((p) => p.id === normalized.id);
   const next =
-    idx >= 0 ? existing.map((p) => (p.id === pad.id ? pad : p)) : [pad, ...existing];
+    idx >= 0
+      ? existing.map((p) => (p.id === normalized.id ? normalized : p))
+      : [normalized, ...existing];
+  next.sort((a, b) => b.updatedAt - a.updatedAt);
+  return writeLibrarySafe(next);
+}
+
+export function saveScratchpadToLibrary(pad: SavedScratchpad): SavedScratchpad[] {
+  return saveScratchpadToLibrarySafe(pad).library;
+}
+
+export function updateScratchpadMetaInLibrary(
+  id: string,
+  patch: Partial<SavedScratchpad>,
+): SavedScratchpad[] {
+  const existing = loadScratchpadLibrary();
+  const next = existing.map((p) =>
+    p.id === id
+      ? normalizeScratchpadCourseMeta({
+          ...p,
+          ...patch,
+          updatedAt: patch.updatedAt ?? Date.now(),
+        })
+      : p,
+  );
   next.sort((a, b) => b.updatedAt - a.updatedAt);
   return writeLibrary(next);
+}
+
+export function duplicateScratchpadInLibrary(id: string): {
+  library: SavedScratchpad[];
+  duplicate: SavedScratchpad | null;
+} {
+  const existing = loadScratchpadLibrary();
+  const src = existing.find((p) => p.id === id);
+  if (!src) return { library: existing, duplicate: null };
+  const now = Date.now();
+  const dup: SavedScratchpad = {
+    ...structuredClone(src),
+    id: `pad-${now}-${Math.random().toString(36).slice(2, 6)}`,
+    title: `${src.title} (Copy)`,
+    createdAt: now,
+    updatedAt: now,
+    pinned: false,
+  };
+  const library = saveScratchpadToLibrary(dup);
+  return { library, duplicate: dup };
 }
 
 export function deleteScratchpadFromLibrary(id: string, now = Date.now()): SavedScratchpad[] {
@@ -1857,21 +2374,88 @@ export function parseImportedScratchpadJson(raw: string): SavedScratchpad | null
           inkId: typeof w.inkId === 'string' ? w.inkId : undefined,
           color: typeof w.color === 'string' ? w.color : undefined,
         }));
+      const rawTextBoxes = Array.isArray(pObj.textBoxes) ? pObj.textBoxes : [];
+      const textBoxes: ScratchTextBox[] = rawTextBoxes
+        .filter((tb): tb is ScratchTextBox => Boolean(tb && typeof tb === 'object'))
+        .map((tb, idx) => ({
+          id: typeof tb.id === 'string' && tb.id ? tb.id : `tb-${Date.now()}-${idx}`,
+          x: typeof tb.x === 'number' && Number.isFinite(tb.x) ? tb.x : 48,
+          y: typeof tb.y === 'number' && Number.isFinite(tb.y) ? tb.y : 48,
+          width: typeof tb.width === 'number' && Number.isFinite(tb.width) ? Math.max(80, tb.width) : 240,
+          text: typeof tb.text === 'string' ? tb.text : '',
+          fontSize:
+            typeof tb.fontSize === 'number' && Number.isFinite(tb.fontSize) ? tb.fontSize : 16,
+          ...(typeof tb.bold === 'boolean' ? { bold: tb.bold } : {}),
+          ...(typeof tb.italic === 'boolean' ? { italic: tb.italic } : {}),
+          ...(tb.align === 'left' || tb.align === 'center' || tb.align === 'right'
+            ? { align: tb.align }
+            : {}),
+          ...(typeof tb.inkId === 'string' ? { inkId: tb.inkId } : {}),
+          ...(typeof tb.color === 'string' ? { color: tb.color } : {}),
+          ...(tb.style === 'plain' || tb.style === 'heading' || tb.style === 'callout'
+            ? { style: tb.style }
+            : {}),
+        }));
+      const rawImages = Array.isArray(pObj.images) ? pObj.images : [];
+      const images: ScratchImageItem[] = rawImages
+        .filter(
+          (im): im is ScratchImageItem =>
+            Boolean(im && typeof im === 'object' && typeof im.dataUrl === 'string' && im.dataUrl),
+        )
+        .map((im, idx) => ({
+          id: typeof im.id === 'string' && im.id ? im.id : `img-${Date.now()}-${idx}`,
+          x: typeof im.x === 'number' && Number.isFinite(im.x) ? im.x : 48,
+          y: typeof im.y === 'number' && Number.isFinite(im.y) ? im.y : 48,
+          width:
+            typeof im.width === 'number' && Number.isFinite(im.width) ? Math.max(40, im.width) : 320,
+          height:
+            typeof im.height === 'number' && Number.isFinite(im.height)
+              ? Math.max(40, im.height)
+              : 240,
+          dataUrl: im.dataUrl,
+          ...(typeof im.caption === 'string' ? { caption: im.caption } : {}),
+        }));
+      const rawStrokes = Array.isArray(pObj.strokes) ? pObj.strokes : [];
+      const strokes = ensureStrokeIds(rawStrokes);
       return {
-        strokes: Array.isArray(pObj.strokes) ? pObj.strokes : [],
+        strokes,
         components: Array.isArray(pObj.components) ? pObj.components : [],
         wires,
+        ...(textBoxes.length > 0 ? { textBoxes } : {}),
+        ...(images.length > 0 ? { images } : {}),
       };
     });
-    return {
+
+    const parsedPad: SavedScratchpad = {
       id: typeof obj.id === 'string' && obj.id ? obj.id : `pad-${Date.now()}`,
       title: typeof obj.title === 'string' && obj.title.trim() ? obj.title.trim() : 'Imported Scratchpad',
       updatedAt: typeof obj.updatedAt === 'number' ? obj.updatedAt : Date.now(),
-      contextLabel: typeof obj.contextLabel === 'string' ? obj.contextLabel : undefined,
+      ...(typeof obj.createdAt === 'number' ? { createdAt: obj.createdAt } : {}),
+      ...(typeof obj.contextLabel === 'string' ? { contextLabel: obj.contextLabel } : {}),
+      ...(obj.courseId === null || typeof obj.courseId === 'string'
+        ? { courseId: obj.courseId }
+        : {}),
+      ...(typeof obj.courseCode === 'string' ? { courseCode: obj.courseCode } : {}),
+      ...(typeof obj.courseTitle === 'string' ? { courseTitle: obj.courseTitle } : {}),
+      ...(typeof obj.courseAccentHex === 'string' ? { courseAccentHex: obj.courseAccentHex } : {}),
+      ...(obj.courseMode === 'circuit' || obj.courseMode === 'code-trace'
+        ? { courseMode: obj.courseMode }
+        : {}),
+      ...(obj.toolkit === 'none' ||
+      obj.toolkit === 'circuit' ||
+      obj.toolkit === 'code-trace' ||
+      obj.toolkit === 'math'
+        ? { toolkit: obj.toolkit }
+        : {}),
+      ...(typeof obj.pinned === 'boolean' ? { pinned: obj.pinned } : {}),
+      ...(Array.isArray(obj.tags)
+        ? { tags: obj.tags.filter((t: unknown): t is string => typeof t === 'string') }
+        : {}),
       pattern,
       tone,
       pages,
     };
+    return normalizeScratchpadCourseMeta(parsedPad);
   } catch {
     return null;
   }
@@ -1890,6 +2474,219 @@ export function triggerTextDownload(filename: string, content: string, mime = 'a
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+export function wrapTextLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+): string[] {
+  const safeMax = Math.max(24, maxWidth);
+  const paragraphs = text.split(/\r?\n/);
+  const lines: string[] = [];
+
+  for (const para of paragraphs) {
+    if (!para) {
+      lines.push('');
+      continue;
+    }
+    const words = para.split(/(\s+)/);
+    let current = '';
+    for (const token of words) {
+      const candidate = current + token;
+      if (current && ctx.measureText(candidate).width > safeMax) {
+        lines.push(current.trimEnd());
+        const trimmed = token.trimStart();
+        if (trimmed && ctx.measureText(trimmed).width > safeMax) {
+          let chunk = '';
+          for (const ch of trimmed) {
+            if (chunk && ctx.measureText(chunk + ch).width > safeMax) {
+              lines.push(chunk);
+              chunk = ch;
+            } else {
+              chunk += ch;
+            }
+          }
+          current = chunk;
+        } else {
+          current = trimmed;
+        }
+      } else {
+        current = candidate;
+      }
+    }
+    lines.push(current);
+  }
+  return lines.length > 0 ? lines : [''];
+}
+
+export function drawTextBoxToCanvas(
+  ctx: CanvasRenderingContext2D,
+  tb: ScratchTextBox,
+  tone: PaperTone,
+): void {
+  const fallbackColor = tone === 'dark' ? '#F4EFE2' : '#1E1915';
+  const color = tb.inkId
+    ? resolveStrokeColor({ inkId: tb.inkId, color: tb.color ?? fallbackColor }, tone)
+    : tb.color ?? fallbackColor;
+
+  const isHeading = tb.style === 'heading';
+  const isCallout = tb.style === 'callout';
+  const fontSize = isHeading ? Math.max(18, tb.fontSize) : tb.fontSize;
+  const lineHeight = Math.round(fontSize * 1.38);
+  const padX = isCallout ? 10 : 4;
+  const padY = isCallout ? 8 : 2;
+  const innerW = Math.max(36, tb.width - padX * 2);
+
+  ctx.save();
+  ctx.font = `${tb.italic ? 'italic ' : ''}${tb.bold || isHeading ? 'bold ' : ''}${fontSize}px Inter, -apple-system, BlinkMacSystemFont, sans-serif`;
+  const lines = wrapTextLines(ctx, tb.text || '', innerW);
+  const totalH = Math.max(lineHeight + padY * 2, lines.length * lineHeight + padY * 2);
+
+  if (isCallout) {
+    ctx.fillStyle = tone === 'dark' ? 'rgba(234, 179, 84, 0.12)' : 'rgba(212, 163, 89, 0.14)';
+    ctx.beginPath();
+    if (typeof ctx.roundRect === 'function') {
+      ctx.roundRect(tb.x, tb.y, tb.width, totalH, 6);
+    } else {
+      ctx.rect(tb.x, tb.y, tb.width, totalH);
+    }
+    ctx.fill();
+    ctx.fillStyle = tone === 'dark' ? '#EAB354' : '#B87B1E';
+    ctx.fillRect(tb.x, tb.y, 4, totalH);
+  }
+
+  ctx.fillStyle = color;
+  ctx.textBaseline = 'top';
+  const align = tb.align ?? 'left';
+  ctx.textAlign = align;
+  const textX =
+    align === 'center' ? tb.x + tb.width / 2 : align === 'right' ? tb.x + tb.width - padX : tb.x + padX;
+
+  lines.forEach((line, idx) => {
+    ctx.fillText(line, textX, tb.y + padY + idx * lineHeight);
+  });
+  ctx.restore();
+}
+
+export function loadPageImages(page: ScratchPageData): Promise<Map<string, HTMLImageElement>> {
+  const images = page.images ?? [];
+  if (images.length === 0 || typeof Image === 'undefined') {
+    return Promise.resolve(new Map());
+  }
+  return Promise.all(
+    images.map(
+      (item) =>
+        new Promise<[string, HTMLImageElement] | null>((resolve) => {
+          const img = new Image();
+          img.onload = () => resolve([item.id, img]);
+          img.onerror = () => resolve(null);
+          img.src = item.dataUrl;
+        }),
+    ),
+  ).then((entries) => {
+    const map = new Map<string, HTMLImageElement>();
+    for (const entry of entries) {
+      if (entry) map.set(entry[0], entry[1]);
+    }
+    return map;
+  });
+}
+
+export function renderPageToCanvas(
+  ctx: CanvasRenderingContext2D,
+  page: ScratchPageData,
+  width: number,
+  height: number,
+  pattern: PaperPattern,
+  tone: PaperTone,
+  loadedImages?: Map<string, HTMLImageElement>,
+  inkScale = 2,
+): void {
+  drawPaperBackground(ctx, width, height, pattern, tone);
+
+  if (loadedImages && page.images) {
+    for (const imgItem of page.images) {
+      const el = loadedImages.get(imgItem.id);
+      if (el) {
+        ctx.drawImage(el, imgItem.x, imgItem.y, imgItem.width, imgItem.height);
+      }
+    }
+  }
+
+  // Separate ink layer so destination-out eraser never clears paper lines or images
+  if (typeof document !== 'undefined' && page.strokes.length > 0) {
+    const ink = document.createElement('canvas');
+    ink.width = Math.max(1, Math.round(width * inkScale));
+    ink.height = Math.max(1, Math.round(height * inkScale));
+    const inkCtx = ink.getContext('2d');
+    if (inkCtx) {
+      inkCtx.scale(inkScale, inkScale);
+      for (const s of page.strokes) {
+        drawSmoothStroke(inkCtx, s, tone);
+      }
+      ctx.drawImage(ink, 0, 0, width, height);
+    }
+  }
+
+  const wires = page.wires ?? [];
+  for (const w of wires) {
+    drawWireToCanvas(ctx, w, tone);
+  }
+  const juncColor = tone === 'dark' ? '#F4EFE2' : '#1E1915';
+  ctx.save();
+  ctx.fillStyle = juncColor;
+  for (const j of computeWireJunctions(wires)) {
+    ctx.beginPath();
+    ctx.arc(j.x, j.y, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  for (const comp of page.components) {
+    drawCircuitStampToCanvas(ctx, comp, tone);
+  }
+
+  for (const tb of page.textBoxes ?? []) {
+    drawTextBoxToCanvas(ctx, tb, tone);
+  }
+}
+
+export async function compressImageToDataUrl(
+  blob: Blob,
+  maxEdge = 1200,
+  quality = 0.82,
+): Promise<{ dataUrl: string; width: number; height: number }> {
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Could not decode image'));
+      el.src = objectUrl;
+    });
+    const natW = Math.max(1, img.naturalWidth || img.width || 400);
+    const natH = Math.max(1, img.naturalHeight || img.height || 300);
+    const ratio = Math.min(1, maxEdge / Math.max(natW, natH));
+    const outW = Math.max(1, Math.round(natW * ratio));
+    const outH = Math.max(1, Math.round(natH * ratio));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = outW;
+    canvas.height = outH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Canvas 2D unavailable');
+    }
+    ctx.drawImage(img, 0, 0, outW, outH);
+    let dataUrl = canvas.toDataURL('image/webp', quality);
+    if (!dataUrl.startsWith('data:image/webp')) {
+      dataUrl = canvas.toDataURL('image/jpeg', quality);
+    }
+    return { dataUrl, width: outW, height: outH };
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
 export function exportPageToPng(
   page: ScratchPageData,
   width: number,
@@ -1903,58 +2700,45 @@ export function exportPageToPng(
   const safeH = Math.max(360, Math.round(height));
   const scale = 2;
 
-  const out = document.createElement('canvas');
-  out.width = safeW * scale;
-  out.height = safeH * scale;
-  const outCtx = out.getContext('2d');
-  if (!outCtx) return;
+  const finalize = (loadedImages?: Map<string, HTMLImageElement>) => {
+    const out = document.createElement('canvas');
+    out.width = safeW * scale;
+    out.height = safeH * scale;
+    const outCtx = out.getContext('2d');
+    if (!outCtx) return;
 
-  outCtx.save();
-  outCtx.scale(scale, scale);
-  drawPaperBackground(outCtx, safeW, safeH, pattern, tone);
-  outCtx.restore();
+    outCtx.save();
+    outCtx.scale(scale, scale);
+    renderPageToCanvas(outCtx, page, safeW, safeH, pattern, tone, loadedImages, scale);
+    outCtx.restore();
 
-  // Separate ink layer so destination-out eraser never clears paper lines
-  const ink = document.createElement('canvas');
-  ink.width = safeW * scale;
-  ink.height = safeH * scale;
-  const inkCtx = ink.getContext('2d');
-  if (inkCtx) {
-    inkCtx.scale(scale, scale);
-    for (const s of page.strokes) {
-      drawSmoothStroke(inkCtx, s, tone);
-    }
-    outCtx.drawImage(ink, 0, 0);
-  }
+    const dataUrl = out.toDataURL('image/png');
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  };
 
-  outCtx.save();
-  outCtx.scale(scale, scale);
-  const wires = page.wires ?? [];
-  for (const w of wires) {
-    drawWireToCanvas(outCtx, w, tone);
+  if (page.images && page.images.length > 0) {
+    void loadPageImages(page).then((map) => finalize(map));
+  } else {
+    finalize();
   }
-  const juncColor = tone === 'dark' ? '#F4EFE2' : '#1E1915';
-  outCtx.fillStyle = juncColor;
-  for (const j of computeWireJunctions(wires)) {
-    outCtx.beginPath();
-    outCtx.arc(j.x, j.y, 3.2, 0, Math.PI * 2);
-    outCtx.fill();
-  }
-  for (const comp of page.components) {
-    drawCircuitStampToCanvas(outCtx, comp, tone);
-  }
-  outCtx.restore();
-
-  const dataUrl = out.toDataURL('image/png');
-  const a = document.createElement('a');
-  a.href = dataUrl;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
 }
 
-/* ---------- Component Hit-Testing, Eraser Deletion & Connected Circuit Group Selection ---------- */
+/* ---------- Component Hit-Testing, Eraser Deletion & Unified Group Selection ---------- */
+
+let strokeIdSeq = 1;
+
+export function createStrokeId(): string {
+  return `stk-${Date.now()}-${strokeIdSeq++}-${Math.random().toString(36).slice(2, 5)}`;
+}
+
+export function ensureStrokeIds(strokes: Stroke[]): Stroke[] {
+  return strokes.map((s) => (s.id ? s : { ...s, id: createStrokeId() }));
+}
 
 export interface GroupBounds {
   minX: number;
@@ -1968,7 +2752,167 @@ export interface GroupBounds {
 export interface CircuitGroupSelection {
   compIds: string[];
   wireIds: string[];
+  strokeIds?: string[];
+  textBoxIds?: string[];
+  imageIds?: string[];
   bounds: GroupBounds;
+}
+
+export function getTextBoxEstimatedHeight(tb: ScratchTextBox): number {
+  const fontSize = tb.style === 'heading' ? Math.max(18, tb.fontSize) : tb.fontSize;
+  const lineH = Math.round(fontSize * 1.38);
+  const pad = tb.style === 'callout' ? 16 : 6;
+  const approxCharsPerLine = Math.max(6, Math.floor((tb.width - 16) / (fontSize * 0.54)));
+  let totalLines = 0;
+  for (const rawLine of (tb.text || '').split(/\r?\n/)) {
+    totalLines += Math.max(1, Math.ceil(rawLine.length / approxCharsPerLine));
+  }
+  return Math.max(lineH + pad, totalLines * lineH + pad);
+}
+
+export function getStrokeBounds(stroke: Stroke): GroupBounds | null {
+  if (stroke.points.length === 0) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const pt of stroke.points) {
+    if (pt.x < minX) minX = pt.x;
+    if (pt.y < minY) minY = pt.y;
+    if (pt.x > maxX) maxX = pt.x;
+    if (pt.y > maxY) maxY = pt.y;
+  }
+  const pad = Math.max(4, stroke.width / 2);
+  return {
+    minX: minX - pad,
+    minY: minY - pad,
+    maxX: maxX + pad,
+    maxY: maxY + pad,
+    width: Math.max(GRID_SIZE, maxX - minX + pad * 2),
+    height: Math.max(GRID_SIZE, maxY - minY + pad * 2),
+  };
+}
+
+export function doesStrokeIntersectStroke(
+  eraserPts: StrokePoint[],
+  target: Stroke,
+  radius: number,
+): boolean {
+  if (target.tool === 'eraser' || target.points.length === 0 || eraserPts.length === 0) {
+    return false;
+  }
+  const effRadius =
+    radius +
+    Math.max(2, (target.tool === 'highlighter' ? target.width * 3.8 : target.width) / 2);
+
+  let eMinX = Infinity;
+  let eMinY = Infinity;
+  let eMaxX = -Infinity;
+  let eMaxY = -Infinity;
+  for (const ep of eraserPts) {
+    if (ep.x < eMinX) eMinX = ep.x;
+    if (ep.y < eMinY) eMinY = ep.y;
+    if (ep.x > eMaxX) eMaxX = ep.x;
+    if (ep.y > eMaxY) eMaxY = ep.y;
+  }
+
+  let tMinX = Infinity;
+  let tMinY = Infinity;
+  let tMaxX = -Infinity;
+  let tMaxY = -Infinity;
+  for (const tp of target.points) {
+    if (tp.x < tMinX) tMinX = tp.x;
+    if (tp.y < tMinY) tMinY = tp.y;
+    if (tp.x > tMaxX) tMaxX = tp.x;
+    if (tp.y > tMaxY) tMaxY = tp.y;
+  }
+
+  if (
+    eMaxX + effRadius < tMinX ||
+    eMinX - effRadius > tMaxX ||
+    eMaxY + effRadius < tMinY ||
+    eMinY - effRadius > tMaxY
+  ) {
+    return false;
+  }
+
+  const checkPointAgainstTarget = (pt: WirePoint): boolean => {
+    if (target.points.length === 1) {
+      return Math.hypot(pt.x - target.points[0].x, pt.y - target.points[0].y) <= effRadius;
+    }
+    for (let i = 0; i < target.points.length - 1; i++) {
+      if (pointToSegmentDistance(pt, target.points[i], target.points[i + 1]) <= effRadius) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  for (let i = 0; i < eraserPts.length; i++) {
+    const ep = eraserPts[i];
+    if (checkPointAgainstTarget(ep)) return true;
+    if (i > 0) {
+      const prev = eraserPts[i - 1];
+      const mid = { x: (prev.x + ep.x) / 2, y: (prev.y + ep.y) / 2 };
+      if (checkPointAgainstTarget(mid)) return true;
+    }
+  }
+  return false;
+}
+
+export function eraseStrokesAtPoints(
+  strokes: Stroke[],
+  eraserPts: StrokePoint[],
+  radius: number,
+): { strokes: Stroke[]; removedCount: number } {
+  if (eraserPts.length === 0 || strokes.length === 0) {
+    return { strokes, removedCount: 0 };
+  }
+  let removedCount = 0;
+  const next = strokes.filter((s) => {
+    if (doesStrokeIntersectStroke(eraserPts, s, radius)) {
+      removedCount += 1;
+      return false;
+    }
+    return true;
+  });
+  return { strokes: removedCount > 0 ? next : strokes, removedCount };
+}
+
+export function findStrokeAtPoint(
+  pt: WirePoint,
+  strokes: Stroke[],
+  tol = 10,
+): Stroke | null {
+  for (let i = strokes.length - 1; i >= 0; i--) {
+    const s = strokes[i];
+    if (s.tool === 'eraser' || s.points.length === 0) continue;
+    const effTol = tol + (s.tool === 'highlighter' ? s.width * 1.9 : s.width / 2);
+    if (s.points.length === 1) {
+      if (Math.hypot(pt.x - s.points[0].x, pt.y - s.points[0].y) <= effTol) return s;
+      continue;
+    }
+    for (let j = 0; j < s.points.length - 1; j++) {
+      if (pointToSegmentDistance(pt, s.points[j], s.points[j + 1]) <= effTol) {
+        return s;
+      }
+    }
+  }
+  return null;
+}
+
+export function recolorSelectedStrokes(
+  page: ScratchPageData,
+  strokeIds: string[],
+  inkId: string,
+  color: string,
+): ScratchPageData {
+  if (strokeIds.length === 0) return page;
+  const idSet = new Set(strokeIds);
+  return {
+    ...page,
+    strokes: page.strokes.map((s) => (s.id && idSet.has(s.id) ? { ...s, inkId, color } : s)),
+  };
 }
 
 export function isPointOverComponent(
@@ -1982,8 +2926,8 @@ export function isPointOverComponent(
   const lx = dx * Math.cos(rad) - dy * Math.sin(rad);
   const ly = dx * Math.sin(rad) + dy * Math.cos(rad);
 
-  if (isTraceStampKind(comp.kind)) {
-    const { halfW, halfH } = getTraceStampHalfBox(comp.kind);
+  if (isTemplateStampKind(comp.kind)) {
+    const { halfW, halfH } = getTemplateStampHalfBox(comp.kind);
     return Math.abs(lx) <= halfW + padding && Math.abs(ly) <= halfH + padding;
   }
   if (comp.kind === 'node') {
@@ -2034,8 +2978,8 @@ function getComponentBox(comp: PlacedComponent): {
   maxX: number;
   maxY: number;
 } {
-  if (isTraceStampKind(comp.kind)) {
-    const { halfW, halfH } = getTraceStampHalfBox(comp.kind);
+  if (isTemplateStampKind(comp.kind)) {
+    const { halfW, halfH } = getTemplateStampHalfBox(comp.kind);
     const isVert = comp.rotation === 90 || comp.rotation === 270;
     const rx = isVert ? halfH : halfW;
     const ry = isVert ? halfW : halfH;
@@ -2057,9 +3001,15 @@ export function getCircuitGroupBounds(
   compIds: string[],
   wireIds: string[],
   page: ScratchPageData,
+  strokeIds: string[] = [],
+  textBoxIds: string[] = [],
+  imageIds: string[] = [],
 ): GroupBounds {
   const compSet = new Set(compIds);
   const wireSet = new Set(wireIds);
+  const strokeSet = new Set(strokeIds);
+  const textBoxSet = new Set(textBoxIds);
+  const imageSet = new Set(imageIds);
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -2080,6 +3030,36 @@ export function getCircuitGroupBounds(
       minY = Math.min(minY, pt.y);
       maxX = Math.max(maxX, pt.x);
       maxY = Math.max(maxY, pt.y);
+    }
+  }
+  if (strokeSet.size > 0) {
+    for (const s of page.strokes) {
+      if (!s.id || !strokeSet.has(s.id)) continue;
+      for (const pt of s.points) {
+        minX = Math.min(minX, pt.x);
+        minY = Math.min(minY, pt.y);
+        maxX = Math.max(maxX, pt.x);
+        maxY = Math.max(maxY, pt.y);
+      }
+    }
+  }
+  if (textBoxSet.size > 0) {
+    for (const tb of page.textBoxes ?? []) {
+      if (!textBoxSet.has(tb.id)) continue;
+      const h = getTextBoxEstimatedHeight(tb);
+      minX = Math.min(minX, tb.x);
+      minY = Math.min(minY, tb.y);
+      maxX = Math.max(maxX, tb.x + tb.width);
+      maxY = Math.max(maxY, tb.y + h);
+    }
+  }
+  if (imageSet.size > 0) {
+    for (const img of page.images ?? []) {
+      if (!imageSet.has(img.id)) continue;
+      minX = Math.min(minX, img.x);
+      minY = Math.min(minY, img.y);
+      maxX = Math.max(maxX, img.x + img.width);
+      maxY = Math.max(maxY, img.y + img.height);
     }
   }
 
@@ -2193,11 +3173,25 @@ export function translateCircuitGroup(
   wireIds: string[],
   dx: number,
   dy: number,
+  strokeIds: string[] = [],
+  textBoxIds: string[] = [],
+  imageIds: string[] = [],
 ): ScratchPageData {
   const compSet = new Set(compIds);
   const wireSet = new Set(wireIds);
+  const strokeSet = new Set(strokeIds);
+  const textBoxSet = new Set(textBoxIds);
+  const imageSet = new Set(imageIds);
   return {
     ...page,
+    strokes:
+      strokeSet.size > 0
+        ? page.strokes.map((s) =>
+            s.id && strokeSet.has(s.id)
+              ? { ...s, points: s.points.map((pt) => ({ ...pt, x: pt.x + dx, y: pt.y + dy })) }
+              : s,
+          )
+        : page.strokes,
     components: page.components.map((c) =>
       compSet.has(c.id) ? { ...c, x: c.x + dx, y: c.y + dy } : c,
     ),
@@ -2206,6 +3200,26 @@ export function translateCircuitGroup(
         ? { ...w, points: w.points.map((pt) => ({ x: pt.x + dx, y: pt.y + dy })) }
         : w,
     ),
+    ...(page.textBoxes
+      ? {
+          textBoxes:
+            textBoxSet.size > 0
+              ? page.textBoxes.map((tb) =>
+                  textBoxSet.has(tb.id) ? { ...tb, x: tb.x + dx, y: tb.y + dy } : tb,
+                )
+              : page.textBoxes,
+        }
+      : {}),
+    ...(page.images
+      ? {
+          images:
+            imageSet.size > 0
+              ? page.images.map((im) =>
+                  imageSet.has(im.id) ? { ...im, x: im.x + dx, y: im.y + dy } : im,
+                )
+              : page.images,
+        }
+      : {}),
   };
 }
 
@@ -2216,18 +3230,24 @@ export function resizeCircuitGroup(
   fromBounds: GroupBounds,
   toBounds: GroupBounds,
   snap = true,
+  strokeIds: string[] = [],
+  textBoxIds: string[] = [],
+  imageIds: string[] = [],
 ): ScratchPageData {
   const compSet = new Set(compIds);
   const wireSet = new Set(wireIds);
+  const strokeSet = new Set(strokeIds);
+  const textBoxSet = new Set(textBoxIds);
+  const imageSet = new Set(imageIds);
   const srcW = Math.max(1, fromBounds.width);
   const srcH = Math.max(1, fromBounds.height);
   const dstW = Math.max(GRID_SIZE * 2, toBounds.width);
   const dstH = Math.max(GRID_SIZE * 2, toBounds.height);
 
-  const mapCoord = (pt: WirePoint): WirePoint => {
+  const mapCoord = (pt: WirePoint, useSnap = snap): WirePoint => {
     const nx = toBounds.minX + ((pt.x - fromBounds.minX) / srcW) * dstW;
     const ny = toBounds.minY + ((pt.y - fromBounds.minY) / srcH) * dstH;
-    return snap ? { x: snapToGrid(nx), y: snapToGrid(ny) } : { x: Math.round(nx), y: Math.round(ny) };
+    return useSnap ? { x: snapToGrid(nx), y: snapToGrid(ny) } : { x: Math.round(nx * 10) / 10, y: Math.round(ny * 10) / 10 };
   };
 
   const terminalLinks: Array<{ oldPt: WirePoint; newPt: WirePoint }> = [];
@@ -2256,10 +3276,64 @@ export function resizeCircuitGroup(
     return { ...w, points: mappedPts };
   });
 
+  const nextStrokes =
+    strokeSet.size > 0
+      ? page.strokes.map((s) =>
+          s.id && strokeSet.has(s.id)
+            ? {
+                ...s,
+                points: s.points.map((pt) => {
+                  const mapped = mapCoord(pt, false);
+                  return { ...pt, x: mapped.x, y: mapped.y };
+                }),
+              }
+            : s,
+        )
+      : page.strokes;
+
+  const scaleX = dstW / srcW;
+  const scaleY = dstH / srcH;
+
   return {
     ...page,
+    strokes: nextStrokes,
     components: nextComponents,
     wires: nextWires,
+    ...(page.textBoxes
+      ? {
+          textBoxes:
+            textBoxSet.size > 0
+              ? page.textBoxes.map((tb) => {
+                  if (!textBoxSet.has(tb.id)) return tb;
+                  const topLeft = mapCoord({ x: tb.x, y: tb.y }, false);
+                  return {
+                    ...tb,
+                    x: topLeft.x,
+                    y: topLeft.y,
+                    width: Math.max(80, Math.round(tb.width * scaleX)),
+                  };
+                })
+              : page.textBoxes,
+        }
+      : {}),
+    ...(page.images
+      ? {
+          images:
+            imageSet.size > 0
+              ? page.images.map((im) => {
+                  if (!imageSet.has(im.id)) return im;
+                  const topLeft = mapCoord({ x: im.x, y: im.y }, false);
+                  return {
+                    ...im,
+                    x: topLeft.x,
+                    y: topLeft.y,
+                    width: Math.max(40, Math.round(im.width * scaleX)),
+                    height: Math.max(40, Math.round(im.height * scaleY)),
+                  };
+                })
+              : page.images,
+        }
+      : {}),
   };
 }
 
@@ -2269,12 +3343,28 @@ export function duplicateCircuitGroup(
   wireIds: string[],
   offsetX = GRID_SIZE * 2,
   offsetY = GRID_SIZE * 2,
-): { nextPage: ScratchPageData; newCompIds: string[]; newWireIds: string[] } {
+  strokeIds: string[] = [],
+  textBoxIds: string[] = [],
+  imageIds: string[] = [],
+): {
+  nextPage: ScratchPageData;
+  newCompIds: string[];
+  newWireIds: string[];
+  newStrokeIds: string[];
+  newTextBoxIds: string[];
+  newImageIds: string[];
+} {
   const compSet = new Set(compIds);
   const wireSet = new Set(wireIds);
+  const strokeSet = new Set(strokeIds);
+  const textBoxSet = new Set(textBoxIds);
+  const imageSet = new Set(imageIds);
   const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const newComps: PlacedComponent[] = [];
   const newWires: ScratchWire[] = [];
+  const newStrokes: Stroke[] = [];
+  const newTextBoxes: ScratchTextBox[] = [];
+  const newImages: ScratchImageItem[] = [];
 
   let cSeq = 1;
   for (const c of page.components) {
@@ -2297,14 +3387,56 @@ export function duplicateCircuitGroup(
     });
   }
 
+  let sSeq = 1;
+  for (const s of page.strokes) {
+    if (!s.id || !strokeSet.has(s.id)) continue;
+    newStrokes.push({
+      ...s,
+      id: `stk-${stamp}-${sSeq++}`,
+      points: s.points.map((pt) => ({ ...pt, x: pt.x + offsetX, y: pt.y + offsetY })),
+    });
+  }
+
+  let tSeq = 1;
+  for (const tb of page.textBoxes ?? []) {
+    if (!textBoxSet.has(tb.id)) continue;
+    newTextBoxes.push({
+      ...tb,
+      id: `tb-${stamp}-${tSeq++}`,
+      x: tb.x + offsetX,
+      y: tb.y + offsetY,
+    });
+  }
+
+  let iSeq = 1;
+  for (const im of page.images ?? []) {
+    if (!imageSet.has(im.id)) continue;
+    newImages.push({
+      ...im,
+      id: `img-${stamp}-${iSeq++}`,
+      x: im.x + offsetX,
+      y: im.y + offsetY,
+    });
+  }
+
   return {
     nextPage: {
       ...page,
+      strokes: newStrokes.length > 0 ? [...page.strokes, ...newStrokes] : page.strokes,
       components: [...page.components, ...newComps],
       wires: [...(page.wires ?? []), ...newWires],
+      ...(page.textBoxes || newTextBoxes.length > 0
+        ? { textBoxes: [...(page.textBoxes ?? []), ...newTextBoxes] }
+        : {}),
+      ...(page.images || newImages.length > 0
+        ? { images: [...(page.images ?? []), ...newImages] }
+        : {}),
     },
     newCompIds: newComps.map((c) => c.id),
     newWireIds: newWires.map((w) => w.id),
+    newStrokeIds: newStrokes.map((s) => s.id!).filter(Boolean),
+    newTextBoxIds: newTextBoxes.map((t) => t.id),
+    newImageIds: newImages.map((i) => i.id),
   };
 }
 
@@ -2312,13 +3444,39 @@ export function deleteCircuitGroup(
   page: ScratchPageData,
   compIds: string[],
   wireIds: string[],
+  strokeIds: string[] = [],
+  textBoxIds: string[] = [],
+  imageIds: string[] = [],
 ): ScratchPageData {
   const compSet = new Set(compIds);
   const wireSet = new Set(wireIds);
+  const strokeSet = new Set(strokeIds);
+  const textBoxSet = new Set(textBoxIds);
+  const imageSet = new Set(imageIds);
   return {
     ...page,
+    strokes:
+      strokeSet.size > 0
+        ? page.strokes.filter((s) => !s.id || !strokeSet.has(s.id))
+        : page.strokes,
     components: page.components.filter((c) => !compSet.has(c.id)),
     wires: (page.wires ?? []).filter((w) => !wireSet.has(w.id)),
+    ...(page.textBoxes
+      ? {
+          textBoxes:
+            textBoxSet.size > 0
+              ? page.textBoxes.filter((tb) => !textBoxSet.has(tb.id))
+              : page.textBoxes,
+        }
+      : {}),
+    ...(page.images
+      ? {
+          images:
+            imageSet.size > 0
+              ? page.images.filter((im) => !imageSet.has(im.id))
+              : page.images,
+        }
+      : {}),
   };
 }
 
@@ -2331,6 +3489,9 @@ export interface ScratchpadClipboardPayload {
   version: 1;
   components: PlacedComponent[];
   wires: ScratchWire[];
+  strokes?: Stroke[];
+  textBoxes?: ScratchTextBox[];
+  images?: ScratchImageItem[];
   bounds: GroupBounds;
 }
 
@@ -2341,9 +3502,15 @@ export function buildScratchpadClipboardPayload(
   page: ScratchPageData,
   compIds: string[],
   wireIds: string[],
+  strokeIds: string[] = [],
+  textBoxIds: string[] = [],
+  imageIds: string[] = [],
 ): ScratchpadClipboardPayload | null {
   const compSet = new Set(compIds);
   const wireSet = new Set(wireIds);
+  const strokeSet = new Set(strokeIds);
+  const textBoxSet = new Set(textBoxIds);
+  const imageSet = new Set(imageIds);
 
   const components = page.components
     .filter((c) => compSet.has(c.id))
@@ -2354,22 +3521,54 @@ export function buildScratchpadClipboardPayload(
       ...w,
       points: w.points.map((pt) => ({ x: pt.x, y: pt.y })),
     }));
+  const strokes =
+    strokeSet.size > 0
+      ? page.strokes
+          .filter((s) => Boolean(s.id && strokeSet.has(s.id)))
+          .map((s) => ({ ...s, points: s.points.map((pt) => ({ ...pt })) }))
+      : [];
+  const textBoxes =
+    textBoxSet.size > 0
+      ? (page.textBoxes ?? []).filter((tb) => textBoxSet.has(tb.id)).map((tb) => ({ ...tb }))
+      : [];
+  const images =
+    imageSet.size > 0
+      ? (page.images ?? []).filter((im) => imageSet.has(im.id)).map((im) => ({ ...im }))
+      : [];
 
-  if (components.length === 0 && wires.length === 0) {
+  if (
+    components.length === 0 &&
+    wires.length === 0 &&
+    strokes.length === 0 &&
+    textBoxes.length === 0 &&
+    images.length === 0
+  ) {
     return null;
   }
 
-  const foundPage: ScratchPageData = { strokes: [], components, wires };
+  const foundPage: ScratchPageData = {
+    strokes,
+    components,
+    wires,
+    ...(textBoxes.length > 0 ? { textBoxes } : {}),
+    ...(images.length > 0 ? { images } : {}),
+  };
   const bounds = getCircuitGroupBounds(
     components.map((c) => c.id),
     wires.map((w) => w.id),
     foundPage,
+    strokes.map((s) => s.id!).filter(Boolean),
+    textBoxes.map((tb) => tb.id),
+    images.map((im) => im.id),
   );
 
   return {
     version: 1,
     components,
     wires,
+    ...(strokes.length > 0 ? { strokes } : {}),
+    ...(textBoxes.length > 0 ? { textBoxes } : {}),
+    ...(images.length > 0 ? { images } : {}),
     bounds,
   };
 }
@@ -2459,20 +3658,146 @@ export function parseScratchpadClipboard(raw: string): ScratchpadClipboardPayloa
     });
   }
 
-  if (components.length === 0 && wires.length === 0) {
+  const strokes: Stroke[] = [];
+  if (Array.isArray(obj.strokes)) {
+    for (let i = 0; i < obj.strokes.length; i++) {
+      const rawS = obj.strokes[i];
+      if (!rawS || typeof rawS !== 'object') continue;
+      const s = rawS as Record<string, unknown>;
+      if (s.tool !== 'pen' && s.tool !== 'highlighter' && s.tool !== 'eraser') continue;
+      if (typeof s.color !== 'string' || typeof s.width !== 'number' || !Array.isArray(s.points)) {
+        continue;
+      }
+      const pts: StrokePoint[] = s.points
+        .filter(
+          (pt): pt is StrokePoint =>
+            Boolean(
+              pt &&
+                typeof pt === 'object' &&
+                typeof (pt as StrokePoint).x === 'number' &&
+                Number.isFinite((pt as StrokePoint).x) &&
+                typeof (pt as StrokePoint).y === 'number' &&
+                Number.isFinite((pt as StrokePoint).y),
+            ),
+        )
+        .map((pt) => ({
+          x: pt.x,
+          y: pt.y,
+          p: typeof pt.p === 'number' && Number.isFinite(pt.p) ? pt.p : 0.5,
+        }));
+      if (pts.length === 0) continue;
+      strokes.push({
+        id: typeof s.id === 'string' && s.id ? s.id : `clip-s-${i + 1}`,
+        tool: s.tool,
+        ...(s.penStyle === 'fountain' ||
+        s.penStyle === 'ballpoint' ||
+        s.penStyle === 'pencil' ||
+        s.penStyle === 'marker'
+          ? { penStyle: s.penStyle }
+          : {}),
+        ...(typeof s.inkId === 'string' ? { inkId: s.inkId } : {}),
+        color: s.color,
+        width: s.width,
+        points: pts,
+      });
+    }
+  }
+
+  const textBoxes: ScratchTextBox[] = [];
+  if (Array.isArray(obj.textBoxes)) {
+    for (let i = 0; i < obj.textBoxes.length; i++) {
+      const rawTb = obj.textBoxes[i];
+      if (!rawTb || typeof rawTb !== 'object') continue;
+      const tb = rawTb as Record<string, unknown>;
+      if (
+        typeof tb.x !== 'number' ||
+        !Number.isFinite(tb.x) ||
+        typeof tb.y !== 'number' ||
+        !Number.isFinite(tb.y) ||
+        typeof tb.text !== 'string'
+      ) {
+        continue;
+      }
+      textBoxes.push({
+        id: typeof tb.id === 'string' && tb.id ? tb.id : `clip-tb-${i + 1}`,
+        x: tb.x,
+        y: tb.y,
+        width: typeof tb.width === 'number' && Number.isFinite(tb.width) ? Math.max(80, tb.width) : 240,
+        text: tb.text,
+        fontSize:
+          typeof tb.fontSize === 'number' && Number.isFinite(tb.fontSize) ? tb.fontSize : 16,
+        ...(typeof tb.bold === 'boolean' ? { bold: tb.bold } : {}),
+        ...(typeof tb.italic === 'boolean' ? { italic: tb.italic } : {}),
+        ...(tb.align === 'left' || tb.align === 'center' || tb.align === 'right'
+          ? { align: tb.align }
+          : {}),
+        ...(typeof tb.inkId === 'string' ? { inkId: tb.inkId } : {}),
+        ...(typeof tb.color === 'string' ? { color: tb.color } : {}),
+        ...(tb.style === 'plain' || tb.style === 'heading' || tb.style === 'callout'
+          ? { style: tb.style }
+          : {}),
+      });
+    }
+  }
+
+  const images: ScratchImageItem[] = [];
+  if (Array.isArray(obj.images)) {
+    for (let i = 0; i < obj.images.length; i++) {
+      const rawIm = obj.images[i];
+      if (!rawIm || typeof rawIm !== 'object') continue;
+      const im = rawIm as Record<string, unknown>;
+      if (
+        typeof im.x !== 'number' ||
+        !Number.isFinite(im.x) ||
+        typeof im.y !== 'number' ||
+        !Number.isFinite(im.y) ||
+        typeof im.width !== 'number' ||
+        !Number.isFinite(im.width) ||
+        typeof im.height !== 'number' ||
+        !Number.isFinite(im.height) ||
+        typeof im.dataUrl !== 'string' ||
+        !im.dataUrl
+      ) {
+        continue;
+      }
+      images.push({
+        id: typeof im.id === 'string' && im.id ? im.id : `clip-im-${i + 1}`,
+        x: im.x,
+        y: im.y,
+        width: Math.max(40, im.width),
+        height: Math.max(40, im.height),
+        dataUrl: im.dataUrl,
+        ...(typeof im.caption === 'string' ? { caption: im.caption } : {}),
+      });
+    }
+  }
+
+  if (
+    components.length === 0 &&
+    wires.length === 0 &&
+    strokes.length === 0 &&
+    textBoxes.length === 0 &&
+    images.length === 0
+  ) {
     return null;
   }
 
   const bounds = getCircuitGroupBounds(
     components.map((c) => c.id),
     wires.map((w) => w.id),
-    { strokes: [], components, wires },
+    { strokes, components, wires, textBoxes, images },
+    strokes.map((s) => s.id!).filter(Boolean),
+    textBoxes.map((tb) => tb.id),
+    images.map((im) => im.id),
   );
 
   return {
     version: 1,
     components,
     wires,
+    ...(strokes.length > 0 ? { strokes } : {}),
+    ...(textBoxes.length > 0 ? { textBoxes } : {}),
+    ...(images.length > 0 ? { images } : {}),
     bounds,
   };
 }
@@ -2509,11 +3834,30 @@ export function pasteScratchpadClipboard(
   offsetY = GRID_SIZE * 2,
   maxW?: number,
   maxH?: number,
-): { nextPage: ScratchPageData; newCompIds: string[]; newWireIds: string[] } {
+): {
+  nextPage: ScratchPageData;
+  newCompIds: string[];
+  newWireIds: string[];
+  newStrokeIds: string[];
+  newTextBoxIds: string[];
+  newImageIds: string[];
+} {
+  const payloadStrokes = payload.strokes ?? [];
+  const payloadTextBoxes = payload.textBoxes ?? [];
+  const payloadImages = payload.images ?? [];
   const srcBounds = getCircuitGroupBounds(
     payload.components.map((c) => c.id),
     payload.wires.map((w) => w.id),
-    { strokes: [], components: payload.components, wires: payload.wires },
+    {
+      strokes: payloadStrokes,
+      components: payload.components,
+      wires: payload.wires,
+      textBoxes: payloadTextBoxes,
+      images: payloadImages,
+    },
+    payloadStrokes.map((s) => s.id!).filter(Boolean),
+    payloadTextBoxes.map((tb) => tb.id),
+    payloadImages.map((im) => im.id),
   );
 
   const dx = clampUniformAxisOffset(offsetX, srcBounds.minX, srcBounds.maxX, maxW);
@@ -2535,14 +3879,47 @@ export function pasteScratchpadClipboard(
     points: w.points.map((pt) => ({ x: pt.x + dx, y: pt.y + dy })),
   }));
 
+  let sSeq = 1;
+  const newStrokes: Stroke[] = payloadStrokes.map((s) => ({
+    ...s,
+    id: `stk-${batchStamp}-${sSeq++}`,
+    points: s.points.map((pt) => ({ ...pt, x: pt.x + dx, y: pt.y + dy })),
+  }));
+
+  let tSeq = 1;
+  const newTextBoxes: ScratchTextBox[] = payloadTextBoxes.map((tb) => ({
+    ...tb,
+    id: `tb-${batchStamp}-${tSeq++}`,
+    x: tb.x + dx,
+    y: tb.y + dy,
+  }));
+
+  let iSeq = 1;
+  const newImages: ScratchImageItem[] = payloadImages.map((im) => ({
+    ...im,
+    id: `img-${batchStamp}-${iSeq++}`,
+    x: im.x + dx,
+    y: im.y + dy,
+  }));
+
   return {
     nextPage: {
       ...page,
+      strokes: newStrokes.length > 0 ? [...page.strokes, ...newStrokes] : page.strokes,
       components: [...page.components, ...newComps],
       wires: [...(page.wires ?? []), ...newWires],
+      ...(page.textBoxes || newTextBoxes.length > 0
+        ? { textBoxes: [...(page.textBoxes ?? []), ...newTextBoxes] }
+        : {}),
+      ...(page.images || newImages.length > 0
+        ? { images: [...(page.images ?? []), ...newImages] }
+        : {}),
     },
     newCompIds: newComps.map((c) => c.id),
     newWireIds: newWires.map((w) => w.id),
+    newStrokeIds: newStrokes.map((s) => s.id!).filter(Boolean),
+    newTextBoxIds: newTextBoxes.map((tb) => tb.id),
+    newImageIds: newImages.map((im) => im.id),
   };
 }
 
@@ -2582,7 +3959,13 @@ function doesSegmentIntersectRect(
 export function findItemsInMarqueeRect(
   page: ScratchPageData,
   rect: { minX: number; minY: number; maxX: number; maxY: number },
-): { compIds: string[]; wireIds: string[] } {
+): {
+  compIds: string[];
+  wireIds: string[];
+  strokeIds: string[];
+  textBoxIds: string[];
+  imageIds: string[];
+} {
   const norm = {
     minX: Math.min(rect.minX, rect.maxX),
     minY: Math.min(rect.minY, rect.maxY),
@@ -2622,7 +4005,50 @@ export function findItemsInMarqueeRect(
     if (matched) wireIds.push(wire.id);
   }
 
-  return { compIds, wireIds };
+  const strokeIds: string[] = [];
+  for (const s of page.strokes) {
+    if (!s.id || s.tool === 'eraser' || s.points.length === 0) continue;
+    let matched = false;
+    for (let i = 0; i < s.points.length; i++) {
+      const pt = s.points[i];
+      if (pt.x >= norm.minX && pt.x <= norm.maxX && pt.y >= norm.minY && pt.y <= norm.maxY) {
+        matched = true;
+        break;
+      }
+      if (i > 0 && doesSegmentIntersectRect(s.points[i - 1], pt, norm)) {
+        matched = true;
+        break;
+      }
+    }
+    if (matched) strokeIds.push(s.id);
+  }
+
+  const textBoxIds: string[] = [];
+  for (const tb of page.textBoxes ?? []) {
+    const h = getTextBoxEstimatedHeight(tb);
+    if (
+      tb.x + tb.width >= norm.minX &&
+      tb.x <= norm.maxX &&
+      tb.y + h >= norm.minY &&
+      tb.y <= norm.maxY
+    ) {
+      textBoxIds.push(tb.id);
+    }
+  }
+
+  const imageIds: string[] = [];
+  for (const im of page.images ?? []) {
+    if (
+      im.x + im.width >= norm.minX &&
+      im.x <= norm.maxX &&
+      im.y + im.height >= norm.minY &&
+      im.y <= norm.maxY
+    ) {
+      imageIds.push(im.id);
+    }
+  }
+
+  return { compIds, wireIds, strokeIds, textBoxIds, imageIds };
 }
 
 /* ---------- Circuit-Aware Auto-Labeling (Isolation per Connected Circuit) ---------- */
@@ -2641,7 +4067,7 @@ const SUBSCRIPT_TO_ASCII: Record<string, string> = {
 };
 
 export function getAutoLabelPrefix(kind: ScratchStampKind): string | null {
-  if (isTraceStampKind(kind)) return null;
+  if (isTemplateStampKind(kind)) return null;
   switch (kind) {
     case 'resistor':
       return 'R';

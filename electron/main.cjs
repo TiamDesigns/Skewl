@@ -38,6 +38,16 @@ function buildAppMenu(courses = installedMenuCourses) {
           accelerator: 'CmdOrCtrl+H',
           click: () => sendMenuAction('go-home'),
         },
+        {
+          label: 'Master Notebook',
+          accelerator: 'CmdOrCtrl+Shift+N',
+          click: () => sendMenuAction('open-notebook'),
+        },
+        {
+          label: 'Standalone Scratchpad',
+          accelerator: 'F2',
+          click: () => sendMenuAction('open-scratchpad'),
+        },
         { type: 'separator' },
         {
           label: 'Formula Reference Sheet',
