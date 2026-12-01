@@ -50,6 +50,11 @@ import {
   type StudyPlannerState,
 } from './engine/studyPlanner';
 import { syncPlannerReminders } from './engine/reminderService';
+import {
+  checkGithubReleaseUpdate,
+  detectClientPlatform,
+  GITHUB_RELEASES_LATEST_URL,
+} from './engine/updateChecker';
 import { APP_THEMES, getThemeMeta, type ThemeId } from './engine/themes';
 import type { ModuleProgress } from './engine/types';
 import { ActiveCircuitProvider, useActiveCircuit } from './components/schematic/ActiveCircuitContext';
@@ -172,9 +177,39 @@ function AppContent() {
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('appearance');
   const [tabletSyncOpen, setTabletSyncOpen] = useState(false);
   const [installPromptEvent, setInstallPromptEvent] = useState<BeforeInstallPromptEvent | null>(null);
-  const [updateState, setUpdateState] = useState<DesktopUpdateState | null>(null);
+  const [updateState, setUpdateState] = useState<DesktopUpdateState | null>(() => {
+    if (typeof window !== 'undefined' && window.desktopAPI?.isDesktop) {
+      return null;
+    }
+    const ver = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.0.0';
+    return {
+      status: 'idle',
+      currentVersion: ver,
+      availableVersion: null,
+      releaseNotes: null,
+      releaseUrl: GITHUB_RELEASES_LATEST_URL,
+      percent: 0,
+      transferredBytes: 0,
+      totalBytes: 0,
+      bytesPerSecond: 0,
+      error: null,
+      isPortable: false,
+      lastCheckedAt: null,
+      silent: false,
+      platform: detectClientPlatform(),
+      canAutoInstall: false,
+      downloadUrl: null,
+      assetName: null,
+      source: 'github-api',
+    };
+  });
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const dismissedUpdateVersionRef = useRef<string | null>(null);
+  const updateStateRef = useRef<DesktopUpdateState | null>(null);
+  updateStateRef.current = updateState;
+  const webUpdateRetryTimerRef = useRef<number | null>(null);
+  const webRetryCountRef = useRef(0);
+  const lastWebCheckAtRef = useRef<number>(0);
 
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => {
     try {
@@ -509,38 +544,188 @@ function AppContent() {
     return () => window.removeEventListener('beforeinstallprompt', onBeforeInstall);
   }, []);
 
+  const runWebUpdateCheck = useCallback(
+    async ({ silent, auto = false }: { silent: boolean; auto?: boolean }) => {
+      if (typeof window !== 'undefined' && window.desktopAPI?.isDesktop) return;
+      const cur = updateStateRef.current;
+      if (cur?.status === 'checking') return;
+
+      const minGapMs = 15 * 60 * 1000;
+      if (
+        auto &&
+        cur?.status !== 'error' &&
+        lastWebCheckAtRef.current > 0 &&
+        Date.now() - lastWebCheckAtRef.current < minGapMs
+      ) {
+        return;
+      }
+
+      if (!silent) {
+        webRetryCountRef.current = 0;
+        if (webUpdateRetryTimerRef.current !== null) {
+          window.clearTimeout(webUpdateRetryTimerRef.current);
+          webUpdateRetryTimerRef.current = null;
+        }
+      }
+
+      const ver = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.0.0';
+      const plat = detectClientPlatform();
+      setUpdateState((prev) => ({
+        status: 'checking',
+        currentVersion: ver,
+        availableVersion: prev?.availableVersion ?? null,
+        releaseNotes: prev?.releaseNotes ?? null,
+        releaseUrl: prev?.releaseUrl ?? GITHUB_RELEASES_LATEST_URL,
+        percent: 0,
+        transferredBytes: 0,
+        totalBytes: 0,
+        bytesPerSecond: 0,
+        error: null,
+        isPortable: false,
+        lastCheckedAt: prev?.lastCheckedAt ?? null,
+        silent,
+        platform: plat,
+        canAutoInstall: false,
+        downloadUrl: prev?.downloadUrl ?? null,
+        assetName: prev?.assetName ?? null,
+        source: 'github-api',
+      }));
+
+      const next = await checkGithubReleaseUpdate(ver, plat, { silent });
+      setUpdateState(next);
+
+      if (next.status === 'available' || next.status === 'not-available') {
+        lastWebCheckAtRef.current = next.lastCheckedAt ?? Date.now();
+        webRetryCountRef.current = 0;
+        if (webUpdateRetryTimerRef.current !== null) {
+          window.clearTimeout(webUpdateRetryTimerRef.current);
+          webUpdateRetryTimerRef.current = null;
+        }
+        if (
+          next.status === 'available' &&
+          (!silent || next.availableVersion !== dismissedUpdateVersionRef.current)
+        ) {
+          setUpdateModalOpen(true);
+        }
+      } else if (next.status === 'error' && silent && webRetryCountRef.current < 2) {
+        const delayMs = webRetryCountRef.current === 0 ? 30000 : 120000;
+        webRetryCountRef.current += 1;
+        if (webUpdateRetryTimerRef.current !== null) {
+          window.clearTimeout(webUpdateRetryTimerRef.current);
+        }
+        webUpdateRetryTimerRef.current = window.setTimeout(() => {
+          webUpdateRetryTimerRef.current = null;
+          void runWebUpdateCheck({ silent: true, auto: false });
+        }, delayMs);
+      }
+    },
+    [],
+  );
+
+  const handleCheckForUpdates = useCallback(() => {
+    setUpdateModalOpen(true);
+    if (window.desktopAPI?.checkForUpdates) {
+      void window.desktopAPI.checkForUpdates();
+    } else {
+      void runWebUpdateCheck({ silent: false });
+    }
+  }, [runWebUpdateCheck]);
+
+  const handleDownloadUpdate = useCallback(() => {
+    if (window.desktopAPI?.downloadUpdate) {
+      void window.desktopAPI.downloadUpdate();
+      return;
+    }
+    const targetUrl =
+      updateStateRef.current?.downloadUrl ||
+      updateStateRef.current?.releaseUrl ||
+      GITHUB_RELEASES_LATEST_URL;
+    window.open(targetUrl, '_blank', 'noopener,noreferrer');
+  }, []);
+
+  const handleOpenReleasePage = useCallback(() => {
+    if (window.desktopAPI?.openReleasePage) {
+      void window.desktopAPI.openReleasePage();
+      return;
+    }
+    const targetUrl = updateStateRef.current?.releaseUrl || GITHUB_RELEASES_LATEST_URL;
+    window.open(targetUrl, '_blank', 'noopener,noreferrer');
+  }, []);
+
   useEffect(() => {
     const api = window.desktopAPI;
-    if (!api?.onUpdateState) return;
-    let active = true;
-    api
-      .getUpdateState?.()
-      .then((initial) => {
-        if (active && initial) setUpdateState(initial);
-      })
-      .catch(() => {});
+    if (api?.onUpdateState) {
+      let active = true;
+      api
+        .getUpdateState?.()
+        .then((initial) => {
+          if (active && initial) setUpdateState(initial);
+        })
+        .catch(() => {});
 
-    return api.onUpdateState((next) => {
-      if (!active) return;
-      setUpdateState(next);
-      if (
-        next.status === 'available' &&
-        (!next.silent || next.availableVersion !== dismissedUpdateVersionRef.current)
-      ) {
-        setUpdateModalOpen(true);
-      } else if (next.status === 'downloaded') {
-        setUpdateModalOpen(true);
-      } else if (
-        !next.silent &&
-        (next.status === 'checking' ||
-          next.status === 'not-available' ||
-          next.status === 'error' ||
-          next.status === 'unsupported')
-      ) {
-        setUpdateModalOpen(true);
+      const unsubscribe = api.onUpdateState((next) => {
+        if (!active) return;
+        setUpdateState(next);
+        if (
+          next.status === 'available' &&
+          (!next.silent || next.availableVersion !== dismissedUpdateVersionRef.current)
+        ) {
+          setUpdateModalOpen(true);
+        } else if (next.status === 'downloaded') {
+          setUpdateModalOpen(true);
+        } else if (
+          !next.silent &&
+          (next.status === 'checking' ||
+            next.status === 'not-available' ||
+            next.status === 'error' ||
+            next.status === 'unsupported')
+        ) {
+          setUpdateModalOpen(true);
+        }
+      });
+
+      const onOnline = () => {
+        void api.notifyOnline?.();
+      };
+      window.addEventListener('online', onOnline);
+
+      return () => {
+        active = false;
+        unsubscribe();
+        window.removeEventListener('online', onOnline);
+      };
+    }
+
+    const startupTimer = window.setTimeout(() => {
+      void runWebUpdateCheck({ silent: true, auto: false });
+    }, 3500);
+    const periodicTimer = window.setInterval(() => {
+      void runWebUpdateCheck({ silent: true, auto: true });
+    }, 2 * 60 * 60 * 1000);
+
+    const onOnline = () => {
+      const hasErr = updateStateRef.current?.status === 'error';
+      void runWebUpdateCheck({ silent: true, auto: !hasErr });
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void runWebUpdateCheck({ silent: true, auto: true });
       }
-    });
-  }, []);
+    };
+
+    window.addEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearTimeout(startupTimer);
+      window.clearInterval(periodicTimer);
+      if (webUpdateRetryTimerRef.current !== null) {
+        window.clearTimeout(webUpdateRetryTimerRef.current);
+        webUpdateRetryTimerRef.current = null;
+      }
+      window.removeEventListener('online', onOnline);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [runWebUpdateCheck]);
 
   useEffect(() => {
     if (!window.desktopAPI) return;
@@ -1010,6 +1195,8 @@ function AppContent() {
           setSettingsInitialTab('appearance');
           setSettingsOpen(true);
         }}
+        updateState={updateState}
+        onOpenUpdateModal={() => setUpdateModalOpen(true)}
       />
 
       {/* Split Container: Content Reflows Cleanly Beside/Above/Below ScratchPad */}
@@ -1566,15 +1753,10 @@ function AppContent() {
           setDrillTrigger((n) => n + 1);
         }}
         updateState={updateState}
-        onCheckForUpdates={
-          window.desktopAPI?.checkForUpdates
-            ? () => {
-                setSettingsOpen(false);
-                setUpdateModalOpen(true);
-                void window.desktopAPI?.checkForUpdates?.();
-              }
-            : undefined
-        }
+        onCheckForUpdates={() => {
+          setSettingsOpen(false);
+          handleCheckForUpdates();
+        }}
       />
 
       <SectionCompleteModal
@@ -1643,18 +1825,12 @@ function AppContent() {
           }
           setUpdateModalOpen(false);
         }}
-        onCheckAgain={() => {
-          void window.desktopAPI?.checkForUpdates?.();
-        }}
-        onDownload={() => {
-          void window.desktopAPI?.downloadUpdate?.();
-        }}
+        onCheckAgain={handleCheckForUpdates}
+        onDownload={handleDownloadUpdate}
         onInstall={() => {
           void window.desktopAPI?.installUpdate?.();
         }}
-        onOpenReleasePage={() => {
-          void window.desktopAPI?.openReleasePage?.();
-        }}
+        onOpenReleasePage={handleOpenReleasePage}
       />
     </div>
   );

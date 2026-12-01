@@ -29,6 +29,13 @@ declare global {
     | 'error'
     | 'unsupported';
 
+  type DesktopUpdatePlatform =
+    | 'windows-nsis'
+    | 'windows-portable'
+    | 'desktop-dev'
+    | 'android'
+    | 'web';
+
   interface DesktopUpdateState {
     status: DesktopUpdateStatus;
     currentVersion: string;
@@ -43,6 +50,11 @@ declare global {
     isPortable: boolean;
     lastCheckedAt: number | null;
     silent: boolean;
+    platform?: DesktopUpdatePlatform;
+    canAutoInstall?: boolean;
+    downloadUrl?: string | null;
+    assetName?: string | null;
+    source?: 'electron-updater' | 'github-api';
   }
 
   interface DesktopCourseMenuEntry {
@@ -88,6 +100,7 @@ declare global {
     revealApkInFolder?: () => Promise<{ exists: boolean; apkPath: string | null; sizeBytes: number }>;
     getUpdateState?: () => Promise<DesktopUpdateState>;
     checkForUpdates?: () => Promise<DesktopUpdateState>;
+    notifyOnline?: () => Promise<DesktopUpdateState>;
     downloadUpdate?: () => Promise<{ ok: boolean; openedBrowser?: boolean; state: DesktopUpdateState }>;
     installUpdate?: () => Promise<{ ok: boolean }>;
     openReleasePage?: () => Promise<{ ok: boolean; url: string }>;

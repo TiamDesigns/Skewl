@@ -35,6 +35,7 @@ import {
   type TrashedScratchpad,
 } from '../../engine/scratchpadStore';
 import { APP_THEMES, type ThemeId } from '../../engine/themes';
+import { formatLastCheckedRelative } from '../../engine/updateChecker';
 import type { ModuleProgress } from '../../engine/types';
 
 export type SettingsTab = 'appearance' | 'scratchpads' | 'tablet' | 'progress';
@@ -641,22 +642,38 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {onCheckForUpdates && (
                 <section className="space-y-2.5 pt-3 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
                   <div className="font-mono-eng font-bold uppercase tracking-wider text-[11px] opacity-75">
-                    Desktop App &amp; Updates
+                    App Version &amp; Updates
                   </div>
                   <div className="skewl-plaque p-3 flex flex-wrap items-center justify-between gap-2.5">
-                    <div className="space-y-0.5">
-                      <div className="font-bold flex items-center gap-2">
+                    <div className="space-y-0.5 min-w-0 flex-1">
+                      <div className="font-bold flex flex-wrap items-center gap-2">
                         <span>
                           Skewl v
                           {updateState?.currentVersion ??
                             (typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '')}
                         </span>
+                        {updateState?.status === 'checking' && (
+                          <span
+                            className="text-[10px] font-mono-eng px-1.5 py-0.5 rounded border font-bold opacity-80"
+                            style={{ borderColor: 'var(--border-subtle)' }}
+                          >
+                            Checking...
+                          </span>
+                        )}
                         {updateState?.status === 'available' && updateState.availableVersion && (
                           <span
                             className="text-[10px] font-mono-eng px-1.5 py-0.5 rounded border font-bold"
                             style={{ borderColor: 'var(--accent-gold)', color: 'var(--accent-gold)' }}
                           >
                             Update v{updateState.availableVersion} available
+                          </span>
+                        )}
+                        {updateState?.status === 'downloading' && (
+                          <span
+                            className="text-[10px] font-mono-eng px-1.5 py-0.5 rounded border font-bold"
+                            style={{ borderColor: 'var(--accent-gold)', color: 'var(--accent-gold)' }}
+                          >
+                            Downloading {Math.max(0, Math.min(100, Math.round(updateState.percent || 0)))}%
                           </span>
                         )}
                         {updateState?.status === 'downloaded' && updateState.availableVersion && (
@@ -675,20 +692,43 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             Up to date
                           </span>
                         )}
+                        {updateState?.status === 'error' && (
+                          <span
+                            className="text-[10px] font-mono-eng px-1.5 py-0.5 rounded border font-bold"
+                            style={{ borderColor: 'var(--accent-terracotta)', color: 'var(--accent-terracotta)' }}
+                          >
+                            Check failed
+                          </span>
+                        )}
                       </div>
                       <div className="text-[11px] opacity-75">
                         Checks GitHub Releases (TiamDesigns/Skewl) for new versions.
+                        {updateState?.lastCheckedAt
+                          ? ` · Last checked: ${formatLastCheckedRelative(updateState.lastCheckedAt)}`
+                          : ''}
                       </div>
+                      {updateState?.status === 'error' && updateState.error && (
+                        <div
+                          className="text-[11px] opacity-90 pt-0.5 break-words"
+                          style={{ color: 'var(--accent-terracotta)' }}
+                        >
+                          {updateState.error}
+                        </div>
+                      )}
                     </div>
                     <button
                       type="button"
                       onClick={onCheckForUpdates}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 skewl-tactile-btn skewl-surface font-bold"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 skewl-tactile-btn skewl-surface font-bold shrink-0"
                     >
                       <RefreshCw
                         className={`w-3.5 h-3.5 ${updateState?.status === 'checking' ? 'animate-spin' : ''}`}
                       />
-                      <span>Check for Updates</span>
+                      <span>
+                        {updateState?.status === 'available' || updateState?.status === 'downloaded'
+                          ? 'View Update'
+                          : 'Check for Updates'}
+                      </span>
                     </button>
                   </div>
                 </section>

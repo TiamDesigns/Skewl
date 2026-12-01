@@ -242,6 +242,10 @@ function createWindow() {
     });
   }
 
+  mainWindow.on('focus', () => {
+    updaterController?.onWindowFocus?.();
+  });
+
   mainWindow.on('closed', () => {
     mainWindow = null;
   });

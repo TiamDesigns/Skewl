@@ -5,11 +5,14 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Compass,
+  Download,
   Flame,
   Home,
   Notebook,
   NotebookPen,
   PanelLeftClose,
+  RefreshCw,
+  RotateCw,
   ScrollText,
   Settings,
   Stamp,
@@ -46,6 +49,8 @@ interface SidebarProps {
   examZoneOpen: boolean;
   onOpenExamZone: () => void;
   onOpenSettings: () => void;
+  updateState?: DesktopUpdateState | null;
+  onOpenUpdateModal?: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -69,6 +74,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   examZoneOpen,
   onOpenExamZone,
   onOpenSettings,
+  updateState,
+  onOpenUpdateModal,
 }) => {
   const isHomeActive = activeView ? activeView === 'hub' : activeCourseId === 'hub';
   const activeCourse = courses.find((c) => c.id === activeCourseId) ?? null;
@@ -563,9 +570,47 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )}
 
         <div
-          className="shrink-0 p-3 border-t-[1.5px]"
+          className="shrink-0 p-3 border-t-[1.5px] space-y-2"
           style={{ borderColor: 'var(--border-color)' }}
         >
+          {onOpenUpdateModal &&
+            updateState &&
+            (updateState.status === 'available' ||
+              updateState.status === 'downloading' ||
+              updateState.status === 'downloaded') && (
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenUpdateModal();
+                  onCloseMobile();
+                }}
+                style={
+                  updateState.status === 'downloaded'
+                    ? { borderColor: 'var(--accent)', color: 'var(--accent)' }
+                    : { borderColor: 'var(--accent-gold)', color: 'var(--accent-gold)' }
+                }
+                className="w-full flex items-center justify-between gap-2 px-3 py-2 skewl-tactile-btn skewl-surface-soft text-left text-xs font-bold"
+                title="View Skewl update status"
+              >
+                <span className="inline-flex items-center gap-2">
+                  {updateState.status === 'downloading' ? (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : updateState.status === 'downloaded' ? (
+                    <RotateCw className="w-3.5 h-3.5 shrink-0" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>
+                    {updateState.status === 'downloading'
+                      ? `Updating ${Math.max(0, Math.min(100, Math.round(updateState.percent || 0)))}%`
+                      : updateState.status === 'downloaded'
+                        ? `Install v${updateState.availableVersion ?? 'update'}`
+                        : `Update v${updateState.availableVersion ?? 'new'}`}
+                  </span>
+                </span>
+                <span className="text-[10px] font-mono-eng uppercase opacity-80">New</span>
+              </button>
+            )}
           <button
             type="button"
             onClick={() => {

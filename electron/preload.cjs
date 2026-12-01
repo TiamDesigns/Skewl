@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('desktopAPI', {
   revealApkInFolder: () => ipcRenderer.invoke('desktop:reveal-apk'),
   getUpdateState: () => ipcRenderer.invoke('desktop:get-update-state'),
   checkForUpdates: () => ipcRenderer.invoke('desktop:check-for-updates'),
+  notifyOnline: () => ipcRenderer.invoke('desktop:updater-online'),
   downloadUpdate: () => ipcRenderer.invoke('desktop:download-update'),
   installUpdate: () => ipcRenderer.invoke('desktop:install-update'),
   openReleasePage: () => ipcRenderer.invoke('desktop:open-release-page'),

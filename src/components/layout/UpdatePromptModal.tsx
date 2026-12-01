@@ -9,6 +9,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import { formatLastCheckedRelative } from '../../engine/updateChecker';
 
 interface UpdatePromptModalProps {
   open: boolean;
@@ -46,6 +47,30 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
   if (!open || !state) return null;
 
   const pct = Math.max(0, Math.min(100, Math.round(state.percent || 0)));
+  const canAutoInstall =
+    state.canAutoInstall !== false &&
+    !state.isPortable &&
+    state.platform !== 'android' &&
+    state.platform !== 'web' &&
+    state.platform !== 'desktop-dev';
+
+  const availableDescription = canAutoInstall
+    ? 'Download and install the new release directly inside Skewl. Your local progress and scratchpads stay intact.'
+    : state.platform === 'android'
+      ? 'Download and install the latest Skewl Android APK from GitHub Releases.'
+      : state.isPortable || state.platform === 'windows-portable'
+        ? 'You are running the portable executable. Download the latest portable build directly from GitHub Releases.'
+        : 'A newer version of Skewl is available on GitHub Releases.';
+
+  const primaryActionLabel = canAutoInstall
+    ? 'Download Update'
+    : state.platform === 'android'
+      ? 'Download Android APK'
+      : state.isPortable || state.platform === 'windows-portable'
+        ? 'Download Portable .exe'
+        : state.downloadUrl && state.downloadUrl !== state.releaseUrl
+          ? 'Download Installer'
+          : 'Download from GitHub';
 
   return (
     <div
@@ -106,11 +131,7 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
                     v{state.currentVersion} &rarr; v{state.availableVersion ?? 'latest'}
                   </span>
                 </div>
-                <p className="opacity-80 leading-relaxed">
-                  {state.isPortable
-                    ? 'You are running the portable executable. Download the latest build directly from GitHub Releases.'
-                    : 'Download and install the new release directly inside Skewl. Your local progress and scratchpads stay intact.'}
-                </p>
+                <p className="opacity-80 leading-relaxed">{availableDescription}</p>
               </div>
 
               {state.releaseNotes && (
@@ -132,32 +153,25 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
                 >
                   Later
                 </button>
-                {!state.isPortable && (
-                  <button
-                    type="button"
-                    onClick={onOpenReleasePage}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 skewl-tactile-btn skewl-surface font-bold"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    <span>GitHub Notes</span>
-                  </button>
-                )}
                 <button
                   type="button"
-                  onClick={state.isPortable ? onOpenReleasePage : onDownload}
+                  onClick={onOpenReleasePage}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 skewl-tactile-btn skewl-surface font-bold"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>GitHub Notes</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onDownload}
                   className="inline-flex items-center gap-1.5 px-4 py-2 skewl-tactile-btn skewl-accent-bg text-white font-bold"
                 >
-                  {state.isPortable ? (
-                    <>
-                      <ExternalLink className="w-3.5 h-3.5" />
-                      <span>Download from GitHub</span>
-                    </>
+                  {canAutoInstall ? (
+                    <Download className="w-3.5 h-3.5" />
                   ) : (
-                    <>
-                      <Download className="w-3.5 h-3.5" />
-                      <span>Download Update</span>
-                    </>
+                    <ExternalLink className="w-3.5 h-3.5" />
                   )}
+                  <span>{primaryActionLabel}</span>
                 </button>
               </div>
             </>
@@ -250,6 +264,9 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
                   </div>
                   <div className="opacity-75 mt-0.5">
                     Checked against GitHub Releases (TiamDesigns/Skewl).
+                    {state.lastCheckedAt
+                      ? ` · Last checked: ${formatLastCheckedRelative(state.lastCheckedAt)}`
+                      : ''}
                   </div>
                 </div>
               </div>
@@ -318,6 +335,11 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
                   <div className="opacity-85 leading-relaxed break-words">
                     {state.error || 'An unexpected error occurred while checking GitHub Releases.'}
                   </div>
+                  {state.lastCheckedAt && (
+                    <div className="text-[11px] font-mono-eng opacity-65 pt-0.5">
+                      Last attempted: {formatLastCheckedRelative(state.lastCheckedAt)}
+                    </div>
+                  )}
                 </div>
               </div>
 
